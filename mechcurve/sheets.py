@@ -1,5 +1,6 @@
 """A printable performance sheet for one physical specimen, including resumed runs."""
 
+from itertools import pairwise
 from .locale import tr, diagnosis, language
 
 import matplotlib.pyplot as plt
@@ -23,8 +24,10 @@ from .figures import (
     MUTED,
     MODULUS_COLOR,
     RECOVERY_LABEL,
+    recovery_maximum,
     fmt,
     fmt_residual,
+    modulus_window_label,
     plot_axis,
 )
 
@@ -51,7 +54,7 @@ def segment_caption(records):
 
 STRAIN_SERIES = (
     ("recoverable_pp", "可恢复应变", "o", "#21649d"),
-    ("residual_segment_pp", "段内残余应变", "D", "#b85118"),
+    ("matched_residual_pp", "段内残余应变", "D", "#b85118"),
 )
 
 
@@ -64,7 +67,11 @@ def strain_response(fig, records):
             if c["status"] == "complete"
             and all(
                 c[k] is not None
-                for k in ("total_strain_pp", "recoverable_pp", "residual_segment_pp")
+                for k in (
+                    "matched_applied_pct",
+                    "recoverable_pp",
+                    "matched_residual_pp",
+                )
             )
         ]
         for r in records
@@ -72,48 +79,72 @@ def strain_response(fig, records):
     valid = [c for group in groups for c in group]
     if not valid:
         fig.text(
-            0.12, 0.42, tr("缺少可配对的加载换向和卸载应变。"), color=MUTED, fontsize=10
+            0.12, 0.42, tr("缺少同应力加载与卸载的有效配对。"), color=MUTED, fontsize=10
         )
         return
-    zoom = max(abs(c["residual_segment_pp"]) for c in valid) < 0.10 * max(
-        c["total_strain_pp"] for c in valid
+    references = sorted({c["recovery_reference_stress_MPa"] for c in valid})
+    if len(references) > 1:
+        labels = recovery_maximum(recovery_summary(valid))
+        fig.text(0.115, 0.437, tr("按基准分组"), color=MUTED, fontsize=9)
+        fig.text(0.115, 0.408, "   ".join(labels[:3]), color=INK, fontsize=8)
+        return
+    fig.text(
+        0.91,
+        0.518,
+        ", ".join(f"{level:g}" for level in references) + " MPa",
+        ha="right",
+        fontsize=8,
+        color=MUTED,
+    )
+    zoom = max(abs(c["matched_residual_pp"]) for c in valid) < 0.10 * max(
+        c["matched_applied_pct"] for c in valid
     )
     ax = fig.add_axes([0.115, 0.347, 0.48 if zoom else 0.79, 0.147])
     detail = fig.add_axes([0.704, 0.347, 0.202, 0.147], sharex=ax) if zoom else None
     for segment, group in enumerate(groups):
         if not group:
             continue
-        xs = [c["total_strain_pp"] for c in group]
+        xs = [c["matched_applied_pct"] for c in group]
         for field, label, marker, color in STRAIN_SERIES:
             ys = [c[field] for c in group]
             axes = (
                 (ax, detail)
-                if detail is not None and field == "residual_segment_pp"
+                if detail is not None and field == "matched_residual_pp"
                 else (ax,)
             )
             for target in axes:
-                target.scatter(
-                    xs,
-                    ys,
-                    marker=marker,
-                    s=36 if segment else 17,
-                    facecolors="none" if segment else color,
-                    edgecolors=color,
-                    linewidths=0.9,
-                    label=tr(label),
-                    zorder=3,
-                )
-    for index, (previous, current) in enumerate(zip(groups, groups[1:])):
+                for method in ("interpolated", "extrapolated"):
+                    use = [
+                        k for k, c in enumerate(group) if c["recovery_method"] == method
+                    ]
+                    if not use:
+                        continue
+                    target.scatter(
+                        [xs[k] for k in use],
+                        [ys[k] for k in use],
+                        marker="s" if method == "extrapolated" else marker,
+                        s=36 if segment else 17,
+                        facecolors="none"
+                        if segment or method == "extrapolated"
+                        else color,
+                        edgecolors=color,
+                        linewidths=0.9,
+                        label=tr(label),
+                        zorder=3,
+                    )
+    for index, (previous, current) in enumerate(pairwise(groups)):
         if (
             previous
             and current
-            and previous[-1]["total_strain_pp"] == current[0]["total_strain_pp"]
+            and previous[-1]["matched_applied_pct"] == current[0]["matched_applied_pct"]
+            and previous[-1]["recovery_reference_stress_MPa"]
+            == current[0]["recovery_reference_stress_MPa"]
             and index < 3
         ):
             a, b = previous[-1], current[0]
             ax.annotate(
                 tr("第 {0}、{1} 周", a["cycle"], b["cycle"]),
-                xy=(a["total_strain_pp"], a["recoverable_pp"]),
+                xy=(a["matched_applied_pct"], a["recoverable_pp"]),
                 xytext=(-8, 9),
                 textcoords="offset points",
                 arrowprops={
@@ -139,6 +170,9 @@ def strain_response(fig, records):
         target.axhline(
             RESIDUAL_THRESHOLD_PP, color="#8e563c", lw=1.0, ls=(0, (5, 3)), zorder=1
         )
+        target.axhline(
+            -RESIDUAL_THRESHOLD_PP, color="#8e563c", lw=1, ls=(0, (5, 3)), zorder=1
+        )
         target.tick_params(labelsize=8)
         target.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
         target.yaxis.set_major_locator(MaxNLocator(nbins=4))
@@ -159,7 +193,7 @@ def strain_response(fig, records):
             ls=(0, (5, 3)),
             lw=1.1,
             color="#8e563c",
-            label=tr("残余判定线 {0:g}%", RESIDUAL_THRESHOLD_PP),
+            label=tr("残余判定线 ±{0:g} pp", RESIDUAL_THRESHOLD_PP),
         )
     )
     ax.legend(
@@ -202,17 +236,26 @@ def sample_sheet(destination, name, records):
         )
     ]
     if cycles:
-        highest = summary["max_fully_recoverable_applied_pct"]
-        if highest is not None:
-            displayed = f"{highest:.3f}%"
+        stress = summary["recovery_reference_stress_MPa"]
+        maximum = summary["max_fully_recoverable_applied_pct"]
+        context = fmt(stress, 1) + " MPa" if stress is not None else tr("同应力")
+        title = tr("最大达标应变 · {0}", context)
+        if maximum is not None:
+            displayed = fmt(maximum) + "%"
+            if "extrapolated" in summary["max_recovery_methods"]:
+                displayed += " · " + tr("估算")
         elif (
             summary["recovery_assessed_cycles"]
             and not summary["fully_recoverable_cycles"]
         ):
             displayed = tr("无达标周")
         else:
-            displayed = tr("未测得")
-        highlights.append((tr("最大完全可恢复应变"), displayed))
+            displayed = (
+                tr("按基准分组")
+                if len(summary["recovery_by_reference"]) > 1
+                else tr("无法评价")
+            )
+        highlights.append((title, displayed))
     elif terminal["tensile"].get("uts_MPa") is not None:
         highlights.append(
             (
@@ -227,7 +270,7 @@ def sample_sheet(destination, name, records):
                 fmt(terminal["peak_stress"]["stress_MPa"], 1) + " MPa",
             )
         )
-    for (label, value), y in zip(highlights, (0.951, 0.906)):
+    for (label, value), y in zip(highlights, (0.951, 0.906), strict=False):
         fig.text(
             0.690 if language() == "en" else 0.716,
             y,
@@ -243,12 +286,13 @@ def sample_sheet(destination, name, records):
             value,
             ha="right",
             va="center",
-            fontsize=22,
+            fontsize=22 if len(value) <= 10 else 15.5,
             weight="bold",
             color=MODULUS_COLOR,
         )
     quality = tr(
-        "模量拟合    0.05%–0.15%    ·    {0} 个点    ·    R² = {1}",
+        "模量拟合    {0}    ·    {1} 个点    ·    R² = {2}",
+        modulus_window_label(fit),
         fit["n"],
         fmt(fit["r2"], 5),
     )
@@ -314,7 +358,7 @@ def sample_sheet(destination, name, records):
     if cycles:
         if summary["recovery_assessed_cycles"]:
             stats = tr(
-                "完全可恢复  {0} / {1} 周",
+                "达标 {0} / {1} 周",
                 summary["fully_recoverable_cycles"],
                 summary["recovery_assessed_cycles"],
             )
@@ -340,10 +384,10 @@ def sample_sheet(destination, name, records):
             tr("峰值力\n(N)"),
             tr("峰值力处应力\n(MPa)"),
             tr("最大应变\n(%)"),
-            tr("总应变\n(百分点)"),
+            tr("同应力施加\n(%)"),
             tr("可恢复\n(百分点)"),
-            tr("段内残余\n(百分点)"),
-            tr("卸载下限\n(MPa)"),
+            tr("同应力残余\n(pp)"),
+            tr("比较应力\n(MPa)"),
             tr("恢复判定"),
         ]
         selected = representative_cycles(
@@ -358,7 +402,7 @@ def sample_sheet(destination, name, records):
                 + (" *" if c["status"] != "complete" else ""),
                 *[
                     fmt_residual(c[k])
-                    if k == "residual_segment_pp"
+                    if k == "matched_residual_pp"
                     else fmt(
                         c[k], 1 if k in ("peak_force_N", "stress_at_peak_MPa") else 3
                     )
@@ -366,13 +410,16 @@ def sample_sheet(destination, name, records):
                         "peak_force_N",
                         "stress_at_peak_MPa",
                         "max_strain_pct",
-                        "total_strain_pp",
+                        "matched_applied_pct",
                         "recoverable_pp",
-                        "residual_segment_pp",
-                        "end_stress_MPa",
+                        "matched_residual_pp",
+                        "recovery_reference_stress_MPa",
                     )
                 ],
-                tr(RECOVERY_LABEL[c["fully_recoverable"]]),
+                tr(RECOVERY_LABEL[c["fully_recoverable"]])
+                + (
+                    " · " + tr("估算") if c["recovery_method"] == "extrapolated" else ""
+                ),
             ]
             for r, c in selected
         ]
@@ -387,7 +434,7 @@ def sample_sheet(destination, name, records):
             else ""
         )
         note += tr(
-            "实测卸载端点段内残余 < {0:g}% 判为完全可恢复。页首最大值取达标周的最高实测施加应变。",
+            "同应力残余绝对值 < {0:g} 个百分点为达标。方形为外推估算。",
             RESIDUAL_THRESHOLD_PP,
         )
     else:

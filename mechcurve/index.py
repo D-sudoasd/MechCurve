@@ -7,6 +7,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 from .locale import language, tr, diagnosis
 from .mechanics import RESIDUAL_THRESHOLD_PP
+from .figures import recovery_maximum
 
 
 STYLE = """
@@ -56,12 +57,19 @@ def write_index(stage, batch, summaries, reports, errors, recovery_by_sample):
         + "</p>"
     )
     nav = [
+        (
+            "性能简表与逐样品分析.pdf",
+            "热处理性能简报",
+            "Heat-treatment performance PDF",
+        ),
+        ("性能简表.xlsx", "热处理性能简表", "Heat-treatment workbook"),
         ("axial-summary.json", "轴向样品摘要", "Axial specimen summaries"),
         ("cycle-branches.csv", "逐周功与割线刚度", "Cycle work and secants"),
         ("每个样品一页.pdf", "每个样品一页", "Specimen sheets"),
         ("样品弹性模量.csv", "弹性模量", "First-loading modulus"),
         ("批次报告.pdf", "批次 PDF", "Campaign report"),
         ("逐周指标.csv", "逐周指标", "Cycle metrics"),
+        ("同应力回复.xlsx", "同应力回复工作簿", "Same-stress recovery workbook"),
         ("样品汇总.csv", "样品汇总", "Specimen summary"),
         ("逐点分段.csv", "逐点数据", "Source points"),
         ("共同目标比较.csv", "共同加载目标", "Matched targets"),
@@ -132,8 +140,8 @@ def write_index(stage, batch, summaries, reports, errors, recovery_by_sample):
         parts.append(
             "<p>"
             + label(
-                f"按实测卸载端点判定，段内残余应变 &lt; {RESIDUAL_THRESHOLD_PP:g}% 的完整周次计为完全可恢复。",
-                f"A complete cycle qualifies when its segment-referenced residual strain is below {RESIDUAL_THRESHOLD_PP:g} percentage points at the measured unload endpoint.",
+                f"以首圈加载和各圈卸载的同应力应变差判定，残余绝对值 &lt; {RESIDUAL_THRESHOLD_PP:g} 个百分点为达标。",
+                f"A complete cycle qualifies when the absolute residual at the common stress is below {RESIDUAL_THRESHOLD_PP:g} percentage points.",
             )
             + "</p>"
         )
@@ -152,13 +160,13 @@ def write_index(stage, batch, summaries, reports, errors, recovery_by_sample):
             folder = Path(reports[name]).parent
             fit = next(r["modulus_GPa"] for r in main if r["sample"] == name)
             recovery = recovery_by_sample[name]
-            maximum = recovery["max_fully_recoverable_applied_pct"]
+            maximum = recovery_maximum(recovery)
             count = recovery["recovery_assessed_cycles"]
             vals = [
                 link(folder / tr("样品单页.pdf"), name),
                 f"<strong>{fit:.2f}</strong>" if fit is not None else "—",
                 f"{recovery['fully_recoverable_cycles']} / {count}" if count else "—",
-                f"<strong>{maximum:.3f}</strong>" if maximum is not None else "—",
+                "<br>".join(escape(v) for v in maximum) if maximum else "—",
                 "".join(
                     link(folder / f, label(zh, en))
                     for f, zh, en in [

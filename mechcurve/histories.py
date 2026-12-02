@@ -1,6 +1,7 @@
 """Observed time-domain holds and complete peak-to-peak fatigue excursions."""
 
 from collections import deque
+from itertools import pairwise
 import statistics
 from .mechanics import contiguous, reversals
 
@@ -12,7 +13,7 @@ def whole_hold(points, control, response):
         return False
     if any(
         b["time_s"] <= a["time_s"] or b["source_row"] != a["source_row"] + 1
-        for a, b in zip(points, points[1:])
+        for a, b in pairwise(points)
     ):
         return False
     ctrl = [p[control] for p in points]
@@ -23,7 +24,7 @@ def whole_hold(points, control, response):
         return False
     ys = [p[response] for p in points]
     net = ys[-1] - ys[0]
-    travel = sum(abs(b - a) for a, b in zip(ys, ys[1:]))
+    travel = sum(abs(b - a) for a, b in pairwise(ys))
     return (
         travel > 0 and abs(net) >= 0.9 * travel and abs(net) > 0.02 * max(map(abs, ys))
     )
@@ -86,7 +87,7 @@ def fatigue_cycles(points, y, threshold=None):
         turns = reversals(
             points, y, lo, hi, threshold if threshold is not None else 0.02 * span
         )
-        for (a, valley), (b, _) in zip(turns, turns[1:]):
+        for (a, valley), (b, _) in pairwise(turns):
             if not a < valley < b:
                 continue
             peak, trough = points[a][y], points[valley][y]

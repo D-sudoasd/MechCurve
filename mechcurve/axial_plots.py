@@ -150,5 +150,10 @@ def format_landmark(label, item):
         + f"   #{item['cycle']}  ·  {fmt(item['applied_pct'])}%  ·  "
         + words("残余 ", "residual ")
         + fmt(item["residual_pp"])
-        + " pp"
+        + f" pp @ {item['recovery_reference_stress_MPa']:g} MPa"
+        + (
+            words(" · 估算", " · estimate")
+            if item["recovery_method"] == "extrapolated"
+            else ""
+        )
     )

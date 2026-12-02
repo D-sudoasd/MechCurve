@@ -134,10 +134,12 @@ def test_representative_table_keeps_ties_failed_and_incomplete():
         rec = records[i > 18]
         c = dict(
             cycle=i,
+            recovery_reference_stress_MPa=5,
+            recovery_method="interpolated",
             status="complete" if i < 40 else "partial_loading",
             fully_recoverable=i in (2, 7, 19) if i < 40 else None,
-            total_strain_pp=1.5 if i in (7, 19) else 0.8,
-            residual_segment_pp=0.028 if i in (2, 7, 19) else 0.04,
+            matched_applied_pct=1.5 if i in (7, 19) else 0.8,
+            matched_residual_pp=0.028 if i in (2, 7, 19) else 0.04,
             end_stress_MPa=5,
             turn_row=3,
             end_row=6,
@@ -166,6 +168,21 @@ def test_legacy_summary_excludes_trials(tmp_path):
         "tensile": {},
         "peak_stress": None,
     }
+    template = {
+        "status": "complete",
+        "target_axis": "strain_pct",
+        "target_value": 1.7,
+        "target_lower_MPa": 10,
+        "max_stress_MPa": 500,
+        "max_stress_row": 12,
+        "end_stress_MPa": 11,
+        "turn_row": 12,
+        "end_row": 15,
+        "reference_row": 3,
+        "residual_segment_pp": 0.01,
+        "fully_recoverable": True,
+    }
+    fake["cycles"] = [dict(template, cycle=n) for n in (1, 2)]
     (tmp_path / "results.json").write_text(
         json.dumps(
             {
@@ -177,6 +194,10 @@ def test_legacy_summary_excludes_trials(tmp_path):
         )
     )
     s = axial_summary(tmp_path, "S")
+    assert s["recovery_basis"] == "legacy_endpoint"
+    assert s["recovery"]["highest_qualifying"] == []
+    assert len(s["repeated_targets"]) == 1
+    assert s["repeated_targets"][0]["residual_change_pp"] is None
     assert s["formal_records"] == ["s.csv"] and s["preliminary_records"] == [
         "trial.csv"
     ]

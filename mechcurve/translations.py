@@ -1,6 +1,13 @@
 """English report catalog keyed by the established Chinese display text."""
 
 EN = {
+    "性能简表与逐样品分析.pdf": "heat-treatment-performance.pdf",
+    "性能简表.xlsx": "heat-treatment-performance.xlsx",
+    "首加载支 {0} 相对应变窗口。含截距线性拟合模量 {1} GPa。实测点数 {2}，R² = {3}。{4}。": "Free-intercept fit over {0} relative strain: {1} GPa from {2} observations (R² = {3}). {4}.",
+    "拟合窗口  {0}": "Fit window  {0}",
+    "模量拟合    {0}    ·    {1} 个点    ·    R² = {2}": "Modulus fit    {0}    ·    {1} points    ·    R² = {2}",
+    "模量窗口 {0}。同应力残余绝对值 < {1:g} 个百分点为达标。": "Modulus window {0}. Absolute same-stress residual < {1:g} pp qualifies.",
+    "共用坐标范围。循环回线取完整周，颜色区分周次，实线为加载，虚线为卸载。": "Shared axes. Cyclic histories show complete cycles. Colors identify cycles, solid lines loading and dashed lines unloading.",
     "末端载荷骤降，仅有一个低载采样点": "Terminal load drop with a single low observation",
     "     ·     {0}达到最大值": "    ·    maximum at {0}",
     "   /   段 {0}": "   /   segment {0}",
@@ -366,3 +373,41 @@ EN = {
     "采样记录为空": "Empty acquisition",
     "无法识别表头、编码或分隔符": "Unrecognized header, encoding or delimiter",
 }
+
+EN.update(
+    {
+        "插值": "Interpolated",
+        "估算": "Est.",
+        "无法评价": "Unassessed",
+        "达标": "Qualified",
+        "达标 {0} / {1} 周": "Qualified {0} / {1}",
+        "同应力": "common stress",
+        "最大达标应变 · {0}": "Max qualifying · {0}",
+        "同应力最大达标应变": "Max qualifying strain at common stress",
+        "按基准分组": "Grouped by stress",
+        "同应力施加": "Applied at common stress",
+        "同应力残余": "Same-stress residual",
+        "同应力施加\n(%)": "Applied\n(%)",
+        "同应力残余\n(pp)": "Residual\n(pp)",
+        "比较应力 (MPa)": "Reference (MPa)",
+        "比较应力\n(MPa)": "Reference\n(MPa)",
+        "取值方式": "Method",
+        "同应力回复 · {0:g} MPa · 方形为估算": "Recovery at {0:g} MPa · Squares are estimates",
+        "缺少明确卸载基准": "Recovery reference unavailable",
+        "缺少同应力加载与卸载的有效配对。": "No valid pair at the same stress.",
+        "残余判定线 ±{0:g} pp": "Residual limits ±{0:g} pp",
+        "同应力残余绝对值 < {0:g} 个百分点为达标。方形为外推估算。": "Absolute same-stress residual < {0:g} pp qualifies. Squares denote estimates.",
+        "同应力回复.xlsx": "same-stress-recovery.xlsx",
+        "样品回复汇总": "Specimen recovery",
+        "同应力逐周": "Cycle evidence",
+        "采集段按试验顺序排列，周次连续编号。同应力回复使用各采集首圈加载基准。": "Records follow test order. Each acquisition uses its own first loading branch at the reference stress.",
+        "同一试样在第 {0} 和第 {1} 周均加载至段内目标应变 {2:g}%。两周实测峰值应力分别为 {3} 和 {4} MPa，实测卸载端点应力分别为 {5} 和 {6} MPa。": "Cycles {0} and {1} share the {2:g}% target. Peak stresses: {3} and {4} MPa. Observed unload endpoints: {5} and {6} MPa.",
+        "首末完整周的峰值应力分别为 {0} 和 {1} MPa。末周实测卸载端点 {2} MPa。": "First and last complete cycle peak stresses: {0} and {1} MPa. Final observed unload endpoint: {2} MPa.",
+        "应变差单位为百分点。各周卸载与首周加载在同一应力处比较。": "Strain differences are in pp. Each unload is compared with first loading at the same stress.",
+        "峰值力和加载换向分别定位。同应力回复的加载基准为各采集首圈取点。": "Peak force and reversal are located independently. The first loading branch sets the same-stress recovery reference.",
+        "模量窗口 0.05%–0.15%。同应力残余绝对值 < {0:g} 个百分点为达标。": "Modulus window 0.05%–0.15%. Absolute same-stress residual < {0:g} pp qualifies.",
+        "应力单位 MPa。施加应变、回复量及残余均以同应力为基准，单位为百分点。": "Stress in MPa. Applied, recovered and residual strain use the same stress and are in pp.",
+        "按方法目标选择完整周次。右图按比较应力与取值方法标识同应力回复。": "Complete loops at programmed targets. The right panel labels common stress and method.",
+        "目标按试验方法匹配。回复与残余使用列出的比较应力，单位为百分点。": "Program targets are matched. Recovery and residual use the listed stress, in pp.",
+    }
+)

@@ -153,7 +153,9 @@ def test_units_custom_mapping_and_headerless(tmp_path):
 
 def test_missing_clock_retains_axial_cycles_and_fit(tmp_path):
     original = Path(__file__).resolve().parents[1] / "examples/demo/cyclic-a.csv"
-    text = "\n".join(l.split(",", 1)[1] for l in original.read_text().splitlines())
+    text = "\n".join(
+        line.split(",", 1)[1] for line in original.read_text().splitlines()
+    )
     f = tmp_path / "axial.csv"
     f.write_text(text)
     settings = json.loads((original.parent / "notes.json").read_text())["records"][

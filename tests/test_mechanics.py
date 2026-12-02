@@ -16,7 +16,7 @@ def points(strain, stress):
             stress_MPa=float(y),
             force_N=float(y) * 2,
         )
-        for i, (x, y) in enumerate(zip(strain, stress))
+        for i, (x, y) in enumerate(zip(strain, stress, strict=True))
     ]
 
 
@@ -25,6 +25,8 @@ def test_strict_residual_threshold_and_observed_maximum():
         ("complete", -0.012, 1.75, True),
         ("complete", 0.029, 1.75, True),
         ("complete", 0.030, 2.0, False),
+        ("complete", -0.030, 2.0, False),
+        ("complete", -0.15, 3.0, False),
         ("complete", 0.031, 2.1, False),
         ("partial_unload", 0.0, 2.5, None),
         ("complete", None, 2.6, None),
@@ -35,13 +37,20 @@ def test_strict_residual_threshold_and_observed_maximum():
         decision = fully_recoverable(status, residual)
         assert decision is expected
         cycles.append(
-            dict(cycle=i, fully_recoverable=decision, total_strain_pp=applied)
+            dict(
+                cycle=i,
+                status=status,
+                fully_recoverable=decision,
+                matched_applied_pct=applied,
+                recovery_reference_stress_MPa=10,
+                recovery_method="interpolated",
+            )
         )
     summary = recovery_summary(cycles)
     assert (
         summary["fully_recoverable_cycles"],
         summary["recovery_assessed_cycles"],
-    ) == (2, 4)
+    ) == (2, 6)
     assert summary["max_fully_recoverable_applied_pct"] == 1.75
     assert summary["max_fully_recoverable_cycle_numbers"] == [1, 2]
     assert recovery_summary(cycles[2:])["max_fully_recoverable_applied_pct"] is None
@@ -121,7 +130,16 @@ def test_cycle_then_break_keeps_both_events():
     x = [0, 0.001, 0.002, 0.0013, 0.0005, 0.0015, 0.003, 0.004, 0.0041, 0.0042]
     y = [2, 21, 40, 25, 3, 30, 60, 80, 1, 0]
     p = points(x, y)
-    r = analyze_record(p, list(p[0]), {}, {"history": "cyclic", "fractured": True})
+    r = analyze_record(
+        p,
+        list(p[0]),
+        {},
+        {
+            "history": "cyclic",
+            "fractured": True,
+            "recovery": {"reference_stress_MPa": 3},
+        },
+    )
     assert [c["status"] for c in r["cycles"]] == ["complete", "fracture_confirmed"]
     assert r["cycles"][0]["recoverable_pp"] == pytest.approx(0.15)
     assert r["cycles"][1]["end_row"] is None

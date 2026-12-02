@@ -1,5 +1,6 @@
 """Route acquisitions by evidence and calculate measured protocol-specific quantities."""
 
+from itertools import pairwise
 import math
 import re
 from pathlib import Path
@@ -493,12 +494,12 @@ def record_analysis(desc, meta, opts):
                     and b["time_s"] >= a["time_s"]
                 )
             )
-            for a, b in zip(points, points[1:])
+            for a, b in pairwise(points)
         ):
             scale = math.pi / 180 if x == "angle_deg" else 0.001
             integral = math.fsum(
                 0.5 * (a[y] + b[y]) * (b[x] - a[x]) * scale
-                for a, b in zip(points, points[1:])
+                for a, b in pairwise(points)
             )
             measure(
                 "signed_path_integral",
@@ -618,7 +619,7 @@ def hold_metrics(mode, points, channels, x, y, unit, opts, curve, measure):
         )
         or any(
             b[x] <= a[x] or b["source_row"] != a["source_row"] + 1
-            for a, b in zip(window, window[1:])
+            for a, b in pairwise(window)
         )
     ):
         curve["warnings"].append("hold_discontinuous")
@@ -660,12 +661,17 @@ def coordinate_fit(rows, x, y):
             and b.get("time_s") is not None
             and b["time_s"] < a["time_s"]
         )
-        for a, b in zip(rows, rows[1:])
+        for a, b in pairwise(rows)
     ):
         return None
-    xs = np.array([p[x] for p in rows])
-    ys = np.array([p[y] for p in rows])
-    if len(np.unique(xs)) < 3 or np.ptp(ys) == 0:
+    xs = np.array([p[x] for p in rows], dtype=float)
+    ys = np.array([p[y] for p in rows], dtype=float)
+    if (
+        not np.isfinite(xs).all()
+        or not np.isfinite(ys).all()
+        or len(np.unique(xs)) < 3
+        or np.ptp(ys) == 0
+    ):
         return None
     steps = np.diff(xs)
     if np.any(steps > 0) and np.any(steps < 0):

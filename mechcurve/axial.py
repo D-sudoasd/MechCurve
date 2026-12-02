@@ -1,6 +1,9 @@
 """Measured axial branch properties, terminal transitions and compact specimen evidence."""
 
 import math
+from itertools import groupby, pairwise
+
+from .recovery import recovery_evidence
 
 
 def terminal_transition(points, channel, ordered_only):
@@ -42,7 +45,7 @@ def terminal_transition(points, channel, ordered_only):
             )
         )
 
-    if any(not adjacent(a, b) for a, b in zip(points[after:], points[after + 1 :])):
+    if any(not adjacent(a, b) for a, b in pairwise(points[after:])):
         return None
     start = after
     # A substantial decline on each included step avoids extending the bracket
@@ -70,7 +73,7 @@ def terminal_transition(points, channel, ordered_only):
         ),
         None,
     )
-    if not motion or any(v[motion] < u[motion] for u, v in zip(window, window[1:])):
+    if not motion or any(v[motion] < u[motion] for u, v in pairwise(window)):
         return None
     return start, after, motion
 
@@ -78,7 +81,11 @@ def terminal_transition(points, channel, ordered_only):
 def branch_work(points):
     """Integral of engineering stress against dimensionless strain (MJ per m³)."""
     if len(points) < 2 or any(
-        p["stress_MPa"] is None or p["strain_pct"] is None for p in points
+        p["stress_MPa"] is None
+        or p["strain_pct"] is None
+        or not math.isfinite(p["stress_MPa"])
+        or not math.isfinite(p["strain_pct"])
+        for p in points
     ):
         return None
     if any(
@@ -88,19 +95,23 @@ def branch_work(points):
             and b["time_s"] is not None
             and b["time_s"] < a["time_s"]
         )
-        for a, b in zip(points, points[1:])
+        for a, b in pairwise(points)
     ):
         return None
     return math.fsum(
         0.005
         * (a["stress_MPa"] + b["stress_MPa"])
         * (b["strain_pct"] - a["strain_pct"])
-        for a, b in zip(points, points[1:])
+        for a, b in pairwise(points)
     )
 
 
 def secant(a, b):
-    if any(p[k] is None for p in (a, b) for k in ("stress_MPa", "strain_pct")):
+    if any(
+        p[k] is None or not math.isfinite(p[k])
+        for p in (a, b)
+        for k in ("stress_MPa", "strain_pct")
+    ):
         return None
     strain = b["strain_pct"] - a["strain_pct"]
     return 0.1 * (b["stress_MPa"] - a["stress_MPa"]) / strain if strain > 0 else None
@@ -133,44 +144,56 @@ def cycle_branches(points, cycles):
     return result
 
 
-def cycle_landmarks(records):
-    """Measured qualifying maximum (all ties) and first nonqualifying complete cycle."""
-    passed = []
-    first_fail = None
-    maximum = None
-    count = 0
-    assessed = 0
-    for r in records:
-        for c in r["cycles"]:
-            if c["status"] != "complete" or c["fully_recoverable"] is None:
-                continue
-            assessed += 1
-            item = {
-                "record": r["record"],
-                "cycle": c["cycle"],
-                "applied_pct": c["total_strain_pp"],
-                "residual_pp": c["residual_segment_pp"],
-                "unload_stress_MPa": c["end_stress_MPa"],
-                "turn_row": c["turn_row"],
-                "end_row": c["end_row"],
-            }
-            if c["fully_recoverable"]:
-                count += 1
-                x = item["applied_pct"]
-                if x is None:
-                    continue
-                if maximum is None or x > maximum:
-                    maximum = x
-                    passed = []
-                if x == maximum:
-                    passed.append(item)
-            elif first_fail is None:
-                first_fail = item
+def _landmarks(items):
+    passed = [item for item in items if item["fully_recoverable"]]
+    maximum = max((c["applied_pct"] for c in passed), default=None)
     return {
-        "assessed_cycles": assessed,
-        "qualifying_cycles": count,
-        "highest_qualifying": passed,
-        "first_nonqualifying": first_fail,
+        "assessed_cycles": len(items),
+        "qualifying_cycles": len(passed),
+        "highest_qualifying": [c for c in passed if c["applied_pct"] == maximum],
+        "first_nonqualifying": next(
+            (c for c in items if not c["fully_recoverable"]), None
+        ),
+    }
+
+
+def cycle_landmarks(records):
+    """Report qualified maxima within a single comparison stress."""
+    items = [
+        {
+            "record": r["record"],
+            "cycle": c["cycle"],
+            "applied_pct": c["matched_applied_pct"],
+            "residual_pp": c["matched_residual_pp"],
+            "unload_stress_MPa": c["end_stress_MPa"],
+            "turn_row": c["turn_row"],
+            "end_row": c["end_row"],
+            "fully_recoverable": c["fully_recoverable"],
+            **recovery_evidence(c),
+        }
+        for r in records
+        for c in r["cycles"]
+        if c.get("fully_recoverable") is not None
+        and c.get("recovery_reference_stress_MPa") is not None
+    ]
+
+    def reference(c):
+        return c["recovery_reference_stress_MPa"]
+
+    groups = [
+        dict(recovery_reference_stress_MPa=stress, **_landmarks(list(group)))
+        for stress, group in groupby(sorted(items, key=reference), key=reference)
+    ]
+    return {
+        "assessed_cycles": len(items),
+        "qualifying_cycles": sum(g["qualifying_cycles"] for g in groups),
+        "highest_qualifying": groups[0]["highest_qualifying"]
+        if len(groups) == 1
+        else [],
+        "first_nonqualifying": groups[0]["first_nonqualifying"]
+        if len(groups) == 1
+        else None,
+        "recovery_by_reference": groups,
     }
 
 
@@ -188,12 +211,13 @@ def repeated_targets(records):
                 "cycle": c["cycle"],
                 "peak_stress_MPa": c["max_stress_MPa"],
                 "peak_stress_row": c["max_stress_row"],
-                "applied_pct": c["total_strain_pp"],
-                "residual_pp": c["residual_segment_pp"],
+                "applied_pct": c.get("matched_applied_pct"),
+                "residual_pp": c.get("matched_residual_pp"),
                 "end_stress_MPa": c["end_stress_MPa"],
                 "turn_row": c["turn_row"],
                 "end_row": c["end_row"],
                 "reference_row": c["reference_row"],
+                **recovery_evidence(c),
             }
             prior = previous.get(key)
             if prior:
@@ -207,6 +231,10 @@ def repeated_targets(records):
                 if (
                     prior["record"] == obs["record"]
                     and prior["reference_row"] == obs["reference_row"]
+                    and prior.get("recovery_reference_stress_MPa") is not None
+                    and prior.get("recovery_reference_stress_MPa")
+                    == obs.get("recovery_reference_stress_MPa")
+                    and prior.get("recovery_method") == obs.get("recovery_method")
                     and prior["residual_pp"] is not None
                     and obs["residual_pp"] is not None
                 ):
@@ -273,6 +301,7 @@ def specimen_axial_summary(records):
         ],
         "modulus_record": first["record"],
         "initial_loading_fit": first["initial_loading_fit"],
+        "recovery_basis": "same_stress",
         "recovery": cycle_landmarks(formal),
         "repeated_targets": repeated_targets(formal),
         "terminal_records": events,
@@ -283,20 +312,29 @@ def representative_cycles(cycles, limit=14):
     if len(cycles) <= limit:
         return cycles
     selected = {0, len(cycles) - 1}
-    passed = [
-        (i, c["total_strain_pp"])
-        for i, (_, c) in enumerate(cycles)
-        if c["fully_recoverable"] and c["total_strain_pp"] is not None
-    ]
-    if passed:
-        maximum = max(x for _, x in passed)
-        tied = [i for i, x in passed if x == maximum]
-        selected.update([tied[0], tied[-1]])
-    first_fail = next(
-        (i for i, (_, c) in enumerate(cycles) if c["fully_recoverable"] is False), None
-    )
-    if first_fail is not None:
-        selected.add(first_fail)
+    pressures = dict.fromkeys(c.get("recovery_reference_stress_MPa") for _, c in cycles)
+    for stress in pressures:
+        if stress is None:
+            continue
+        at_pressure = [
+            (i, c)
+            for i, (_, c) in enumerate(cycles)
+            if c.get("recovery_reference_stress_MPa") == stress
+        ]
+        passed = [
+            (i, c["matched_applied_pct"])
+            for i, c in at_pressure
+            if c["fully_recoverable"]
+        ]
+        if passed:
+            maximum = max(x for _, x in passed)
+            tied = [i for i, x in passed if x == maximum]
+            selected.update([tied[0], tied[-1]][: max(0, limit - len(selected))])
+        first_fail = next(
+            (i for i, c in at_pressure if c["fully_recoverable"] is False), None
+        )
+        if first_fail is not None and len(selected) < limit:
+            selected.add(first_fail)
     priority = [i for i, (_, c) in enumerate(cycles) if c["status"] != "complete"]
     priority.extend(
         i for i in range(1, len(cycles)) if cycles[i - 1][0] is not cycles[i][0]
@@ -308,6 +346,6 @@ def representative_cycles(cycles, limit=14):
     # Fill the widest unrepresented intervals in test order.
     while len(selected) < limit:
         edges = sorted(selected)
-        a, b = max(zip(edges, edges[1:]), key=lambda pair: pair[1] - pair[0])
+        a, b = max(pairwise(edges), key=lambda pair: pair[1] - pair[0])
         selected.add((a + b) // 2)
     return [cycles[i] for i in sorted(selected)]

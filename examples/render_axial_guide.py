@@ -87,7 +87,7 @@ def render(run, dest):
     complete = [c for c in cyclic["cycles"] if c["status"] == "complete"]
     fig, (a, b) = canvas()
     colors = plt.get_cmap("viridis")(np.linspace(0.12, 0.8, len(complete)))
-    for color, c in zip(colors, complete):
+    for color, c in zip(colors, complete, strict=True):
         i, j, k = (lookup[c[key]] for key in ("start_row", "turn_row", "end_row"))
         for block, style in [(pts[i : j + 1], "-"), (pts[j : k + 1], "--")]:
             a.plot(
@@ -99,30 +99,39 @@ def render(run, dest):
             )
         a.scatter(pts[j]["strain_pct"], pts[j]["stress_MPa"], color=color, s=18)
         b.scatter(
-            c["total_strain_pp"],
-            c["residual_segment_pp"],
+            c["matched_applied_pct"],
+            c["matched_residual_pp"],
             s=37,
             marker="D",
             color=color,
             zorder=3,
         )
     headings(a, "Successive cycles", "Applied strain (%)", "Engineering stress (MPa)")
-    headings(b, "Residual at unload", "Applied strain (%)", "Segment residual (pp)")
+    headings(
+        b,
+        "Residual at common stress",
+        "Matched applied strain (%)",
+        "Same-stress residual (pp)",
+    )
+
     threshold = complete[0]["residual_threshold_pp"]
-    b.axhline(threshold, color=RUST, ls="--", lw=1.1)
+    for limit in (-threshold, threshold):
+        b.axhline(limit, color=RUST, ls="--", lw=1.1)
     b.text(
         0.025,
         threshold + 0.003,
-        f"{threshold:g} pp",
+        f"±{threshold:g} pp",
         transform=b.get_yaxis_transform(),
         color=RUST,
         fontsize=8,
     )
     decision = summaries["Cyclic A"]["recovery"]
     for c, dx, dy in [
-        (decision["highest_qualifying"][0], -7, 22),
+        (next(iter(decision["highest_qualifying"]), None), -7, 22),
         (decision["first_nonqualifying"], -10, 14),
     ]:
+        if c is None:
+            continue
         note(
             b,
             c["applied_pct"],

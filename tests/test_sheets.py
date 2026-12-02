@@ -8,10 +8,12 @@ def test_strain_response_keeps_measured_repetitions_and_signed_residual():
     def cycle(n, applied, residual, status="complete"):
         return dict(
             cycle=n,
+            recovery_reference_stress_MPa=10,
+            recovery_method="interpolated",
             status=status,
-            total_strain_pp=applied,
+            matched_applied_pct=applied,
             recoverable_pp=applied - residual,
-            residual_segment_pp=residual,
+            matched_residual_pp=residual,
         )
 
     records = [

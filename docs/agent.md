@@ -23,11 +23,50 @@ Install the optional agent dependencies with `python -m pip install -e ".[agent]
 | `review_rows(run, record, row, radius)` | Return original observations around a selected physical source row. |
 | `verify_delivery(run)` | Recheck artifact hashes and provide paths, counts and parsing failures. |
 
+### Heat-treatment report · 热处理简报
+
+Pass the following notes to `inspect` and `analyze` with `--notes`, or as the
+existing MCP `notes` object. Use acquisition IDs returned by inspect and
+confirm the cycle program, specimen identity and role against the experiment.
+
+```json
+{
+  "modulus_window_pct": [0.10, 0.50],
+  "recovery": {"reference_stress_MPa": 10},
+  "heat_treatment_report": {
+    "title": "Heat-treatment comparison",
+    "target_strain_pct": 2.1,
+    "specimens": [
+      {"id": "B01", "record": "B01/cyclic.csv", "steps": []},
+      {
+        "id": "B02",
+        "record": "B02/cyclic.csv",
+        "steps": [{"temperature_C": 650, "duration_min": 5}]
+      }
+    ]
+  }
+}
+```
+
+The list supplies one formal cyclic acquisition per treatment and determines the
+table and specimen-page order. An empty `steps` list identifies the as-received
+baseline. One or two stages are supported. Only the first complete programmed
+visit at the specified nominal target supplies its measured peak stress and
+same-stress residual. Each missing measurement remains blank with its evidence
+or reason. Add `max_unload_extrapolation_MPa` to `recovery` only when the
+experiment permits a short estimate. An explicit positive
+`crosshead_speed_mm_min` on a specimen can mark settings different from the
+baseline. Optional `heatmap_ranges` fixes color scales for comparison across
+reports. For example, `"heatmap_ranges": {"modulus_GPa": [44, 60]}`. The other
+keys are `max_recoverable_pct`, `peak_stress_MPa`, `residual_pp`,
+`modulus_delta_GPa` and `residual_delta_pp`. The verified run returns `heat_treatment_report` and
+`heat_treatment_workbook` paths and records the source rows in `results.json`.
+
 ### A reproducible agent task
 
-> Inspect the demo folder and analyze it in English with the supplied notes. Verify the delivery. For Resumed B, return the two 1.3% target visits with acquisition ID, cycle number, unload stress, residual strain and source row. Link the specimen sheet and identify which measured cycle determines the maximum fully recoverable strain.
+> Inspect the demo folder and analyze it in English with the supplied notes. Verify the delivery. For Resumed B, return the two 1.3% target visits with acquisition ID, cycle number, comparison stress, same-stress residual and both pairs of evidence rows. Link the specimen sheet and identify which cycle determines the maximum qualifying strain at the stated stress.
 
-The host reads `examples/demo/notes.json` and passes its contents to `analyze_directory`. Capture `run` from the tool response. Query cycle 3 in `resumed-b1.csv` and cycle 4 in `resumed-b2.csv`. For each observation, corroborate `end_row` with `review_rows`. Results distinguish measured facts, the configured recovery criterion and any interpretation supplied in a note.
+The host reads `examples/demo/notes.json` and passes its contents to `analyze_directory`. Capture `run` from the tool response. Query cycle 3 in `resumed-b1.csv` and cycle 4 in `resumed-b2.csv`. For each observation, corroborate `recovery_loading_rows` and `recovery_unloading_rows` with `review_rows`. Results distinguish measured facts, the configured recovery criterion and any interpretation supplied in a note.
 
 ### Delivery and reuse
 
@@ -35,7 +74,7 @@ Open the returned `entry` for the most recently verified run in that language. `
 
 ### 中文操作顺序
 
-先用 `inspect_directory` 获取原始记录 ID。将样品身份、续测顺序和已知断裂信息写入备注，调用 `analyze_directory`。在返回的 `run` 下，使用 `read_cycles` 和 `review_rows` 核对关键周次、换向点与卸载端点，再用 `verify_delivery` 检查交付，向实验者提供样品单页、批次报告和逐周表。补充解释应列出对应采集文件和原始行号。
+先用 `inspect_directory` 获取原始记录 ID。将样品身份、续测顺序和已知断裂信息写入备注，调用 `analyze_directory`。在返回的 `run` 下，使用 `read_cycles` 和 `review_rows` 核对关键周次及同应力的首载和卸载夹点，再用 `verify_delivery` 检查交付，向实验者提供样品单页、批次报告和逐周表。补充解释应列出对应采集文件和原始行号。
 
 ### Mixed protocols and single acquisitions
 

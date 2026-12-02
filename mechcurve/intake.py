@@ -1,9 +1,12 @@
 """Protocol discovery shared by CLI and stdio agent hosts."""
 
 from pathlib import Path
+from .heat_treatment import validate_profile
 from .inputs import acquisition_notes, discover, locate_inputs, metadata
+from .mechanics import DEFAULT_MODULUS_WINDOW_PCT, validate_modulus_window
 from .protocols import TITLES, PAIRS, classify, choose_coordinates
 from .tableio import read_table
+from .recovery import resolve_policy, validate_options
 
 
 def catalog():
@@ -23,17 +26,25 @@ def catalog():
 def inspect_records(folder, notes=None):
     requested = Path(folder).resolve(strict=True)
     source, files = locate_inputs(requested)
-    options = acquisition_notes(
-        requested if requested.is_file() else source, notes
-    ).get("records", {})
+    options = acquisition_notes(requested if requested.is_file() else source, notes)
+    scope = discover(source, files)
+    window = validate_modulus_window(
+        options.get("modulus_window_pct", DEFAULT_MODULUS_WINDOW_PCT)
+    )
+    recovery = options.get("recovery", {})
+    if "heat_treatment_report" in options:
+        validate_options(recovery)
+        validate_profile(
+            options["heat_treatment_report"], {d["record"] for d in scope}, recovery
+        )
     results = []
-    for desc in discover(source, files):
+    for desc in scope:
         item = {
             "record": desc["record"],
             "has_xml": bool(desc["xml"]),
             "has_binary": bool(desc["binary"]),
         }
-        opts = options.get(desc["record"], {})
+        opts = options.get("records", {}).get(desc["record"], {})
         try:
             if desc.get("input_error"):
                 raise ValueError(desc["input_error"])
@@ -51,6 +62,10 @@ def inspect_records(folder, notes=None):
                 source_columns=labels,
                 observations=len(points),
             )
+            if mode in ("axial", "cyclic"):
+                item["recovery_policy"] = resolve_policy(meta, opts, recovery)
+            if mode in ("axial", "cyclic", "tension"):
+                item["modulus_window_pct"] = window
             if mode not in ("axial", "cyclic", "tension"):
                 mode, basis, x, y = choose_coordinates(
                     mode, basis, cols, selected, opts

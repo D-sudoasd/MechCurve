@@ -1,14 +1,16 @@
 # MechCurve 力学曲线分析
 
+
+循环回复以首圈加载和每圈卸载的同应力应变差为准。见[同应力基准与取点](docs/methods.md#choosing-the-comparison-stress)。
 **循环加载和拉断，每个物理样品一页纸。** 把试验机导出的文件交给本地 Agent，即可逐周查看加载到了哪里、卸载后恢复了多少，并从屈服、峰值和断裂判读回到原始采样行。
 
-[English](README.md) · [打开三页中文样品报告](assets/showcase/specimen-sheets.zh.pdf) · [运行示例](#运行示例) · [接入 Agent](docs/agent.md)
+[English](README.md) · [打开 v0.3 中文样品示例](assets/showcase/specimen-sheets.zh.pdf) · [运行示例](#运行示例) · [接入 Agent](docs/agent.md)
 
 <img src="assets/gallery/axial-bench.webp" width="100%" alt="试验台概念插图，完整拉伸试样带有标距刻线，旁边是断裂后对齐的两半试样">
 
-## 这个样品最大能完全恢复到多大施加应变？
+## 同应力下最高可达多少施加应变？
 
-**Cyclic A** 在第 4 周加载到 1.650%，卸载到实测下限后残余为 0.028 个百分点。第 5 周加载到 2.050%，残余增至 0.061 个百分点。按**段内残余严格小于 0.030 个百分点**的判据，第 4 周是已测完整循环中施加应变最高的达标周。首加载支在 0.05%–0.15% 应变增量内拟合，拉伸弹性模量为 **52.00 GPa**。
+合成示例 **Cyclic A** 采用程序卸载下限 **4 MPa**。首圈加载在 4 MPa 处的应变为零点，逐圈取卸载分支的同应力应变。完整周的残余绝对值严格小于 **0.030 个百分点**才达标。下方 v0.3 图件为历史示例，运行示例可生成新版报告。
 
 [![左图按周次绘制应力应变加载与卸载支，右图显示第4与第5周位于残余应变门槛的两侧](assets/showcase/guide-cycles.png)](assets/showcase/cyclic-detail.zh.pdf)
 
@@ -22,13 +24,13 @@
 
 仅凭曲线发现的骤降标记为候选。采集在高载下结束时，报告会说明能否定位断裂行。样品页分别列出**事件前引伸计应变**和**断后标距伸长率**；示例中后者由 30.00 mm 和 30.87 mm 算得 **2.900%**。[拉断样品详报](assets/showcase/tensile-detail.zh.pdf) · [查看原始 CSV](examples/demo/tensile-c.csv)
 
-## 三张样品页
+## 三张样品页示例（v0.3）
 
 [![循环、分段续测和拉断三个样品的中文实算单页](assets/showcase/sheet-overview-zh.webp)](assets/showcase/specimen-sheets.zh.pdf)
 
 | 想查什么 | 到哪里看 |
 | --- | --- |
-| 首周模量和完全可恢复应变 | 页首红色数值；`axial-summary.json` 可查拟合行、R²、并列最高达标周和首次未达标周 |
+| 首周模量和同应力最大达标应变 | 页首红色数值；`axial-summary.json` 可查拟合行、R²、并列最高达标周和首次未达标周 |
 | 循环中做了多少功、刚度如何变化 | `cycle-branches.csv` 给出加载与卸载割线、加载功、返回功、净功以及三个端点的原始行 |
 | 拉断或屈服的依据 | 样品详报、骤降区间图，以及 Rp0.2 插值的两行、峰值应力处应变、骤降前后的行号 |
 

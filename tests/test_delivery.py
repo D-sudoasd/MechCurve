@@ -60,7 +60,7 @@ def test_cli_mcp_and_incremental_delivery(tmp_path, monkeypatch):
         + "\n".join(
             f"{i},{2 * y},{100 * e},{y}"
             for i, (e, y) in enumerate(
-                zip(np.r_[x, 0.0281, 0.0282], np.r_[stress, 2.0, 1.0])
+                zip(np.r_[x, 0.0281, 0.0282], np.r_[stress, 2.0, 1.0], strict=True)
             )
         )
     )

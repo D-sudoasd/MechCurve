@@ -5,35 +5,29 @@ from statistics import median
 
 import numpy as np
 from .axial import cycle_branches, terminal_transition
+from .recovery import RESIDUAL_THRESHOLD_PP as RESIDUAL_THRESHOLD_PP
+from .recovery import assess_cycles, resolve_policy
+from .recovery import fully_recoverable as fully_recoverable
+from .recovery import recovery_summary as recovery_summary
 
 
-RESIDUAL_THRESHOLD_PP = 0.03
+DEFAULT_MODULUS_WINDOW_PCT = (0.05, 0.15)
 
 
-def fully_recoverable(status, residual_pp):
-    if status != "complete" or residual_pp is None or not math.isfinite(residual_pp):
-        return None
-    return residual_pp < RESIDUAL_THRESHOLD_PP
-
-
-def recovery_summary(cycles):
-    assessed = [c for c in cycles if c["fully_recoverable"] is not None]
-    passed = [c for c in assessed if c["fully_recoverable"]]
-    highest = max(
-        (c["total_strain_pp"] for c in passed if c["total_strain_pp"] is not None),
-        default=None,
-    )
-    return {
-        "residual_threshold_pp": RESIDUAL_THRESHOLD_PP,
-        "recovery_assessed_cycles": len(assessed),
-        "fully_recoverable_cycles": len(passed),
-        "max_fully_recoverable_applied_pct": highest,
-        "max_fully_recoverable_cycle_numbers": [
-            c["cycle"]
-            for c in passed
-            if highest is not None and c["total_strain_pp"] == highest
-        ],
-    }
+def validate_modulus_window(window):
+    if (
+        not isinstance(window, (list, tuple))
+        or len(window) != 2
+        or any(
+            type(value) not in (int, float) or not math.isfinite(value)
+            for value in window
+        )
+        or not 0 <= window[0] < window[1]
+    ):
+        raise ValueError(
+            "modulus_window_pct requires [lower, upper] in percent with 0 <= lower < upper"
+        )
+    return tuple(window)
 
 
 def difference(a, b):
@@ -205,14 +199,9 @@ def metric(
         "end_strain_pct": e_end,
         "total_strain_pp": difference(e_turn, value(origin, "strain_pct")),
         "loading_increment_pp": inc,
-        "recoverable_pp": recovery,
+        "unload_endpoint_strain_change_pp": recovery,
         "residual_segment_pp": residual,
-        "residual_threshold_pp": RESIDUAL_THRESHOLD_PP,
-        "fully_recoverable": fully_recoverable(status, residual),
         "residual_increment_pp": difference(e_end, e_start),
-        "recovery_pct": 100 * recovery / inc
-        if recovery is not None and inc is not None and inc > 1e-8
-        else None,
         "target_axis": target["axis"] if target else None,
         "target_value": target["target"] if target else None,
         "target_lower_MPa": target["lower_MPa"] if target else None,
@@ -235,7 +224,7 @@ def segment(points, channel, opts, meta, event, ordered_only=False):
         ys = np.array([points[k][channel] for k in range(lo, hi + 1)])
         span = np.ptp(ys)
         tol = opts.get("reversal_threshold", max(float(span) * 0.015, 1e-9))
-        if not math.isfinite(tol) or tol <= 0:
+        if type(tol) not in (int, float) or not math.isfinite(tol) or tol <= 0:
             raise ValueError("reversal_threshold 必须为正值")
         pairs = (
             []
@@ -381,16 +370,18 @@ def segment(points, channel, opts, meta, event, ordered_only=False):
     return cycles, len(blocks)
 
 
-def initial_loading_fit(points, cycles, last, ordered_only=False):
+def initial_loading_fit(
+    points, cycles, last, ordered_only=False, window=DEFAULT_MODULUS_WINDOW_PCT
+):
     """OLS with intercept on the first traversal of the specified strain window."""
-    lower, upper = 0.05, 0.15
-    origin = points[0]["strain_pct"]
+    lower, upper = validate_modulus_window(window)
+    origin = points[0]["strain_pct"] if points else None
     result = {
         "modulus_GPa": None,
         "window_min_pct": lower,
         "window_max_pct": upper,
         "reference_strain_pct": origin,
-        "reference_row": points[0]["source_row"],
+        "reference_row": points[0]["source_row"] if points else None,
         "n": 0,
         "r2": None,
         "source_rows": [],
@@ -402,7 +393,12 @@ def initial_loading_fit(points, cycles, last, ordered_only=False):
         "intercept_MPa": None,
         "reason": "首加载支未覆盖完整应变窗口",
     }
-    if origin is None or cycles and cycles[0]["start_row"] != points[0]["source_row"]:
+    if (
+        not points
+        or origin is None
+        or not math.isfinite(origin)
+        or (cycles and cycles[0]["start_row"] != points[0]["source_row"])
+    ):
         return {**result, "reason": "首加载起点应变或采样依据缺失"}
     stop_row = (
         (cycles[0]["turn_row"] or cycles[0]["observed_end_row"])
@@ -417,8 +413,14 @@ def initial_loading_fit(points, cycles, last, ordered_only=False):
         if point["source_row"] > stop_row:
             break
         if (
-            any(point[k] is None for k in ("strain_pct", "stress_MPa"))
-            or (not ordered_only and point["time_s"] is None)
+            any(
+                point[k] is None or not math.isfinite(point[k])
+                for k in ("strain_pct", "stress_MPa")
+            )
+            or (
+                not ordered_only
+                and (point["time_s"] is None or not math.isfinite(point["time_s"]))
+            )
             or point["phase"] == "unclassified"
         ):
             return {**result, "reason": "首加载段存在缺失采样"}
@@ -562,17 +564,23 @@ def analyze_record(points, channels, meta, opts):
     if "targets" in opts:
         meta = {**meta, "steps": opts["targets"]}
     area = opts.get("area_mm2", meta.get("area_mm2"))
-    if area is not None and (not math.isfinite(area) or area <= 0):
+    if area is not None and (
+        type(area) not in (int, float) or not math.isfinite(area) or area <= 0
+    ):
         raise ValueError("截面积必须为正值")
     if area and "stress_MPa" not in channels and "force_N" in channels:
         for p in points:
             p["stress_MPa"] = p["force_N"] / area if p["force_N"] is not None else None
     channel = "force_N" if "force_N" in channels else "stress_MPa"
-    if not any(p[channel] is not None for p in points):
+    if not any(
+        p[channel] is not None and math.isfinite(p[channel]) for p in points
+    ):
         raise ValueError("主力学通道没有有限采样")
     ordered_only = "time_s" not in channels
     event = finish_event(points, channel, meta, opts, ordered_only)
     cycles, block_count = segment(points, channel, opts, meta, event, ordered_only)
+    policy = resolve_policy(meta, opts, opts.get("_batch_recovery"))
+    assess_cycles(points, cycles, policy)
     last = event["index"] if event["index"] is not None else len(points) - 1
     history = "cyclic" if cycles else "tension"
     peak = maximum(points, channel, 0, last)
@@ -584,7 +592,13 @@ def analyze_record(points, channels, meta, opts):
         and p["stress_MPa"] is not None
         and abs(p["stress_MPa"]) > 1
     ]
-    initial_fit = initial_loading_fit(points, cycles, last, ordered_only)
+    initial_fit = initial_loading_fit(
+        points,
+        cycles,
+        last,
+        ordered_only,
+        window=opts.get("modulus_window_pct", DEFAULT_MODULUS_WINDOW_PCT),
+    )
     metrics = (
         tensile(
             points,
@@ -639,6 +653,7 @@ def analyze_record(points, channels, meta, opts):
         "history": history,
         "event": event,
         "cycles": cycles,
+        "recovery_policy": policy,
         "points": points,
         "peak_observed": points[peak] if peak is not None else None,
         "peak_stress": points[high] if high is not None else None,

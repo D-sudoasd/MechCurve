@@ -18,7 +18,36 @@ from .mechanics import RESIDUAL_THRESHOLD_PP
 
 INK, MUTED, ACCENT = "#182e3e", "#546b78", "#006d77"
 MODULUS_COLOR = "#922b37"
-RECOVERY_LABEL = {True: "完全可恢复", False: "未达标", None: "—"}
+RECOVERY_LABEL = {True: "达标", False: "未达标", None: "无法评价"}
+
+
+def recovery_marker(cycle):
+    method = cycle.get("recovery_method")
+    return (
+        tr("估算")
+        if method == "extrapolated"
+        else tr("插值")
+        if method == "interpolated"
+        else "—"
+    )
+
+
+def recovery_maximum(summary):
+    values = []
+    for group in summary["recovery_by_reference"]:
+        stress = fmt(group["recovery_reference_stress_MPa"], 1)
+        maximum = group["max_fully_recoverable_applied_pct"]
+        method = tr("估算") if "extrapolated" in group["max_recovery_methods"] else ""
+        if maximum is not None:
+            value = f"{fmt(maximum)}% {method}".strip()
+        else:
+            value = (
+                tr("无达标周") if group["recovery_assessed_cycles"] else tr("无法评价")
+            )
+        values.append(f"{stress} MPa · {value}")
+    return values
+
+
 SIZE = (11.69, 8.27)
 STATUS = {
     "complete": "完整",
@@ -102,12 +131,20 @@ def fmt(x, digits=3):
     return "—" if x is None else f"{x:.{digits}f}"
 
 
-def fmt_residual(value):
-    text = fmt(value)
+def modulus_window_label(fit):
+    limits = (fit["window_min_pct"], fit["window_max_pct"])
+    return "–".join(
+        (f"{value:.2f}" if round(value, 2) == value else str(value)) + "%"
+        for value in limits
+    )
+
+
+def fmt_residual(value, digits=3):
+    text = fmt(value, digits)
     if (
         value is not None
-        and value != RESIDUAL_THRESHOLD_PP
-        and text == fmt(RESIDUAL_THRESHOLD_PP)
+        and abs(value) != RESIDUAL_THRESHOLD_PP
+        and fmt(abs(value), digits) == fmt(RESIDUAL_THRESHOLD_PP, digits)
     ):
         return str(value)
     return text
@@ -198,7 +235,7 @@ def table_pages(pdf, title, subtitle, columns, rows, widths, label, counter):
         )
         table.auto_set_font_size(False)
         table.set_fontsize(9)
-        for (r, c), cell in table.get_celld().items():
+        for (r, _c), cell in table.get_celld().items():
             cell.set_edgecolor("white")
             cell.set_facecolor(ACCENT if r == 0 else "#eef4f4" if r % 2 else "#f8fafa")
             if r == 0:
@@ -246,7 +283,41 @@ def cycle_color(n, max_cycle):
     )
 
 
-def trace_axes(ax, record, max_cycle, markers, axes_keys=None):
+def complete_cycle_points(record):
+    """Rows used by the finished loading and unloading branches, in source order."""
+    points = record["points"]
+    positions = {p["source_row"]: i for i, p in enumerate(points)}
+    return [
+        p
+        for cycle in record["cycles"]
+        if cycle["status"] == "complete"
+        for p in points[
+            positions[cycle["start_row"]] : positions[cycle["observed_end_row"]] + 1
+        ]
+    ]
+
+
+def stress_strain_limits(point_groups):
+    xy = [
+        (p["strain_pct"], p["stress_MPa"])
+        for points in point_groups
+        for p in points
+        if p["strain_pct"] is not None
+        and p["stress_MPa"] is not None
+        and math.isfinite(p["strain_pct"])
+        and math.isfinite(p["stress_MPa"])
+    ]
+    if not xy:
+        return None
+    limits = []
+    for values in zip(*xy, strict=True):
+        low, high = min(min(values), 0), max(values)
+        pad = 0.04 * max(high - low, 1e-6)
+        limits.append((low - pad, high + pad))
+    return tuple(limits)
+
+
+def trace_axes(ax, record, max_cycle, markers, axes_keys=None, *, complete_only=False):
     ps, cs = record["points"], record["cycles"]
     xkey = (
         "strain_pct"
@@ -266,7 +337,7 @@ def trace_axes(ax, record, max_cycle, markers, axes_keys=None):
     ylabel = {"stress_MPa": tr("拉伸应力 (MPa)"), "force_N": tr("力 (N)")}[ykey]
     plot_axis(ax, xlabel, ylabel)
     idx = {p["source_row"]: i for i, p in enumerate(ps)}
-    if not cs:
+    if not cs and not complete_only:
         for phase, block in note_segments(ps):
             if phase in ("after_event", "low_load_excursion", "unclassified"):
                 continue
@@ -274,6 +345,8 @@ def trace_axes(ax, record, max_cycle, markers, axes_keys=None):
                 axes_values(block, xkey), axes_values(block, ykey), lw=1.6, color=ACCENT
             )
     for c in cs:
+        if complete_only and c["status"] != "complete":
+            continue
         first, stop = idx[c["start_row"]], idx[c["observed_end_row"]]
         turn = idx.get(c["turn_row"], stop)
         col = (
@@ -309,15 +382,16 @@ def trace_axes(ax, record, max_cycle, markers, axes_keys=None):
                         lw=1,
                         zorder=4,
                     )
-    for phase, block in note_segments(ps):
-        if phase in ("low_load_excursion", "after_event", "unclassified"):
-            ax.plot(
-                axes_values(block, xkey),
-                axes_values(block, ykey),
-                color="#758087",
-                lw=1,
-                ls=":",
-            )
+    if not complete_only:
+        for phase, block in note_segments(ps):
+            if phase in ("low_load_excursion", "after_event", "unclassified"):
+                ax.plot(
+                    axes_values(block, xkey),
+                    axes_values(block, ykey),
+                    color="#758087",
+                    lw=1,
+                    ls=":",
+                )
     return xkey, ykey, xlabel, ylabel, idx
 
 
@@ -419,7 +493,7 @@ def paper_curve(record, name, seq, max_cycle):
             and last["recoverable_pp"] > 0
         ):
             transform = blended_transform_factory(ax.transData, fig.transFigure)
-            lo, hi = last["end_strain_pct"], last["turn_strain_pct"]
+            lo, hi = last["recovery_unloading_strain_pct"], last["turn_strain_pct"]
             ax.annotate(
                 "",
                 xy=(hi, 0.106),
@@ -435,15 +509,11 @@ def paper_curve(record, name, seq, max_cycle):
                 },
                 annotation_clip=False,
             )
-            floor = (
-                fmt(last["end_stress_MPa"], 1) + " MPa"
-                if last["end_stress_MPa"] is not None
-                else fmt(last["end_force_N"], 1) + " N"
-            )
+            floor = fmt(last["recovery_reference_stress_MPa"], 1) + " MPa"
             fig.text(
                 0.55,
                 0.044,
-                f"Cycle {last['cycle']} recovery   {last['recoverable_pp']:.3f} pp   at   {floor}",
+                f"Cycle {last['cycle']} recovery   {last['recoverable_pp']:.3f} pp   at   {floor}   ·   {recovery_marker(last)}",
                 ha="center",
                 fontsize=7.8,
             )
@@ -544,9 +614,9 @@ def curve_page(record, name, seq, max_cycle):
             tr("峰值应力 (MPa)") if ykey == "stress_MPa" else tr("峰值力 (N)"),
         )
         for field, label, col in [
-            ("total_strain_pp", tr("总应变"), "#4565a6"),
+            ("matched_applied_pct", tr("同应力施加"), "#4565a6"),
             ("recoverable_pp", tr("可恢复"), "#008860"),
-            ("residual_segment_pp", tr("段内残余"), "#D55E00"),
+            ("matched_residual_pp", tr("同应力残余"), "#D55E00"),
         ]:
             lower.plot(
                 nums,
@@ -555,6 +625,24 @@ def curve_page(record, name, seq, max_cycle):
                 label=label,
                 color=col,
             )
+        for c in cs:
+            if c["recovery_method"] == "extrapolated":
+                lower.scatter(
+                    [c["cycle"]],
+                    [c["matched_residual_pp"]],
+                    marker="s",
+                    facecolors="none",
+                    edgecolors="#D55E00",
+                )
+        reference = record["recovery_policy"]["stress_MPa"]
+        lower.set_title(
+            tr("同应力回复 · {0:g} MPa · 方形为估算", reference)
+            if reference is not None
+            else tr("缺少明确卸载基准"),
+            loc="left",
+            fontsize=8,
+            pad=20,
+        )
         plot_axis(lower, tr("周次"), tr("应变差 (百分点)"))
         lower.xaxis.set_major_locator(
             matplotlib.ticker.MaxNLocator(integer=True, nbins=7)

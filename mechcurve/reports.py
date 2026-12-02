@@ -1,6 +1,7 @@
 """Specimen details and campaign reports."""
 
 from io import BytesIO
+from itertools import pairwise
 import matplotlib
 import math
 import numpy as np
@@ -17,15 +18,20 @@ from .figures import (
     MODULUS_COLOR,
     MUTED,
     RECOVERY_LABEL,
+    recovery_marker,
+    recovery_maximum,
     STATUS,
     cycle_color,
+    complete_cycle_points,
     fmt,
     fmt_residual,
+    modulus_window_label,
     footer,
     page,
     plot_axis,
     table_pages,
     text_pages,
+    stress_strain_limits,
     trace_axes,
 )
 
@@ -39,7 +45,8 @@ def sample_blocks(records, annotations):
             (
                 tr("首加载拉伸弹性模量"),
                 tr(
-                    "在首加载支 0.05%–0.15% 相对应变窗口内进行含截距线性拟合，模量为 {0} GPa。实测点数 {1}，R² = {2}。{3}。",
+                    "首加载支 {0} 相对应变窗口。含截距线性拟合模量 {1} GPa。实测点数 {2}，R² = {3}。{4}。",
+                    modulus_window_label(fit),
                     fmt(fit["modulus_GPa"], 2),
                     fit["n"],
                     fmt(fit["r2"], 5),
@@ -49,15 +56,13 @@ def sample_blocks(records, annotations):
         )
     formal_records = [r for r in records if r["plot_role"] == "main"]
     landmarks = cycle_landmarks(formal_records)
-    if landmarks["assessed_cycles"]:
-        boundary = landmarks["first_nonqualifying"]
+    for group in landmarks["recovery_by_reference"]:
+        boundary = group["first_nonqualifying"]
         if boundary:
             blocks.append(
                 (
                     words("首次未达标的完整周", "First complete cycle outside limit"),
-                    format_landmark(boundary["record"], boundary)
-                    + words("；换向 / 卸载行 ", "; reversal / unload rows ")
-                    + f"{boundary['turn_row']} / {boundary['end_row']}",
+                    format_landmark(boundary["record"], boundary),
                 )
             )
     if len(records) > 1:
@@ -65,11 +70,11 @@ def sample_blocks(records, annotations):
             (
                 tr("续测与参考点"),
                 tr(
-                    "采集段按试验顺序排列，周次连续编号。应变差分别相对于本段起点计算，跨段累计值缺少共同零点。"
+                    "采集段按试验顺序排列，周次连续编号。同应力回复使用各采集首圈加载基准。"
                 ),
             )
         )
-        for earlier, later in zip(records, records[1:]):
+        for earlier, later in pairwise(records):
             if earlier["plot_role"] != "main" or later["plot_role"] != "main":
                 continue
             last = next(
@@ -95,7 +100,7 @@ def sample_blocks(records, annotations):
                 (
                     tr("续测交界处的重复加载"),
                     tr(
-                        "同一试样在第 {0} 和第 {1} 周均加载至段内目标应变 {2:g}%。两周实测峰值应力分别为 {3} 和 {4} MPa，卸载下限分别为 {5} 和 {6} MPa。各自加载换向至卸载端点的恢复量为 {7} 和 {8} 个百分点。",
+                        "同一试样在第 {0} 和第 {1} 周均加载至段内目标应变 {2:g}%。两周实测峰值应力分别为 {3} 和 {4} MPa，实测卸载端点应力分别为 {5} 和 {6} MPa。",
                         last["cycle"],
                         first["cycle"],
                         first["target_value"],
@@ -103,8 +108,6 @@ def sample_blocks(records, annotations):
                         fmt(first["max_stress_MPa"]),
                         fmt(last["end_stress_MPa"]),
                         fmt(first["end_stress_MPa"]),
-                        fmt(last["recoverable_pp"]),
-                        fmt(first["recoverable_pp"]),
                     ),
                 )
             )
@@ -142,37 +145,29 @@ def sample_blocks(records, annotations):
         if cs:
             a, b = cs[0], cs[-1]
             decision = r["recovery_summary"]
+            maxima = recovery_maximum(decision)
             blocks.append(
                 (
-                    tr("完全可恢复周次"),
-                    tr(
-                        "在本段实测卸载下限，段内残余应变 < {0:g}% 判为完全可恢复。满足判据 {1} / {2} 周。",
-                        RESIDUAL_THRESHOLD_PP,
-                        decision["fully_recoverable_cycles"],
-                        decision["recovery_assessed_cycles"],
-                    )
-                    + (
-                        tr(
-                            "最高达标实测施加应变为 {0}%。",
-                            fmt(decision["max_fully_recoverable_applied_pct"]),
-                        )
-                        if decision["max_fully_recoverable_applied_pct"] is not None
-                        else ""
-                    ),
+                    tr("同应力最大达标应变"),
+                    (" · ".join(maxima) if maxima else tr("无法评价"))
+                    + "  |  "
+                    + tr("达标 / 可评价")
+                    + f" {decision['fully_recoverable_cycles']} / {decision['recovery_assessed_cycles']}"
+                    + "  |  "
+                    + tr("估算")
+                    + f" {decision['recovery_extrapolated_cycles']}"
+                    + "  |  "
+                    + tr("无法评价")
+                    + f" {decision['recovery_unassessed_cycles']}",
                 )
             )
             blocks.append(
                 (
                     tr("循环响应"),
                     tr(
-                        "实测完整周次 {0} 个。首末完整周的峰值应力分别为 {1} 和 {2} MPa。最后完整周总应变 {3}，可恢复 {4}，段内残余 {5} 个百分点，本周新增残余 {6} 个百分点。该周实测卸载下限 {7} MPa。",
-                        len(cs),
+                        "首末完整周的峰值应力分别为 {0} 和 {1} MPa。末周实测卸载端点 {2} MPa。",
                         fmt(a["max_stress_MPa"]),
                         fmt(b["max_stress_MPa"]),
-                        fmt(b["total_strain_pp"]),
-                        fmt(b["recoverable_pp"]),
-                        fmt(b["residual_segment_pp"]),
-                        fmt(b["residual_increment_pp"]),
                         fmt(b["end_stress_MPa"]),
                     ),
                 )
@@ -322,7 +317,9 @@ def modulus_detail(record, name):
             )
             ax.plot(ends, stress, color="#b85118", lw=1.5, label=tr("线性拟合"))
         ax.legend(frameon=False)
-    ax.set_xlim(0.045, 0.155)
+    low, high = fit["window_min_pct"], fit["window_max_pct"]
+    padding = 0.05 * (high - low)
+    ax.set_xlim(low - padding, high + padding)
     plot_axis(ax, tr("相对首加载起点的应变 (%)"), tr("实测应力 (MPa)"))
     fig.text(0.66, 0.66, tr("拉伸弹性模量"), fontsize=13, color=MUTED)
     fig.text(
@@ -335,7 +332,7 @@ def modulus_detail(record, name):
     )
     for i, line in enumerate(
         [
-            tr("拟合窗口  0.05%–0.15%"),
+            tr("拟合窗口  {0}", modulus_window_label(fit)),
             tr("实测点数  {0}", fit["n"]),
             f"R²  {fmt(fit['r2'], 5)}",
             tr("原始行  {0}–{1}", fit["first_row"] or "—", fit["last_row"] or "—"),
@@ -415,16 +412,16 @@ def sample_report(folder, name, records, annotations):
             n = table_pages(
                 pdf,
                 tr("应变分解"),
-                tr("应变差单位为百分点，恢复率单位为 %。段内残余以本段参考点为基准。"),
+                tr("应变差单位为百分点。各周卸载与首周加载在同一应力处比较。"),
                 [
                     tr("周次"),
                     tr("阶段"),
-                    tr("总应变"),
-                    tr("加载增量"),
+                    tr("同应力施加"),
+                    tr("比较应力 (MPa)"),
                     tr("可恢复"),
-                    tr("段内残余"),
-                    tr("新增残余"),
+                    tr("同应力残余"),
                     tr("恢复率"),
+                    tr("取值方式"),
                     tr("恢复判定"),
                 ],
                 [
@@ -433,17 +430,17 @@ def sample_report(folder, name, records, annotations):
                         tr(STATUS[c["status"]]),
                         *[
                             fmt_residual(c[f])
-                            if f == "residual_segment_pp"
+                            if f == "matched_residual_pp"
                             else fmt(c[f])
                             for f in (
-                                "total_strain_pp",
-                                "loading_increment_pp",
+                                "matched_applied_pct",
+                                "recovery_reference_stress_MPa",
                                 "recoverable_pp",
-                                "residual_segment_pp",
-                                "residual_increment_pp",
+                                "matched_residual_pp",
                                 "recovery_pct",
                             )
                         ],
+                        recovery_marker(c),
                         tr(RECOVERY_LABEL[c["fully_recoverable"]]),
                     ]
                     for c in cycles
@@ -541,9 +538,7 @@ def batch_report(
         ),
         (
             tr("计算口径"),
-            tr(
-                "峰值力与加载换向分别定位。可恢复应变取加载换向应变减实际卸载端点应变。总应变和段内残余使用各采集段的起始参考值。"
-            ),
+            tr("峰值力和加载换向分别定位。同应力回复的加载基准为各采集首圈取点。"),
         ),
         (
             tr("断裂判读"),
@@ -604,7 +599,8 @@ def batch_report(
                 pdf,
                 tr("首加载模量与完全可恢复周次"),
                 tr(
-                    "模量窗口为 0.05%–0.15%。完全可恢复按实测卸载端点的段内残余应变 < {0:g}% 判定。",
+                    "模量窗口 {0}。同应力残余绝对值 < {1:g} 个百分点为达标。",
+                    modulus_window_label(moduli[0]),
                     RESIDUAL_THRESHOLD_PP,
                 ),
                 [
@@ -628,11 +624,8 @@ def batch_report(
                         f"{recovery_by_sample[f['sample']]['fully_recoverable_cycles']} / {recovery_by_sample[f['sample']]['recovery_assessed_cycles']}"
                         if recovery_by_sample[f["sample"]]["recovery_assessed_cycles"]
                         else "—",
-                        fmt(
-                            recovery_by_sample[f["sample"]][
-                                "max_fully_recoverable_applied_pct"
-                            ]
-                        ),
+                        "\n".join(recovery_maximum(recovery_by_sample[f["sample"]]))
+                        or "—",
                     ]
                     for f in moduli
                 ],
@@ -650,17 +643,23 @@ def batch_report(
                 "peak_force_N",
                 "stress_at_peak_MPa",
                 "max_strain_pct",
-                "total_strain_pp",
+                "matched_applied_pct",
                 "recoverable_pp",
-                "residual_segment_pp",
-                "end_stress_MPa",
+                "matched_residual_pp",
+                "recovery_reference_stress_MPa",
             ]
             rows = [
                 [
                     r["sample"],
                     r["segment"],
                     r["last_complete_cycle"],
-                    *(fmt(r["last_" + key]) for key in fields),
+                    *(fmt(r["last_" + key]) for key in fields[:-1]),
+                    fmt(r["recovery_reference_stress_MPa"])
+                    + (
+                        " · " + tr("估算")
+                        if r["last_recovery_method"] == "extrapolated"
+                        else ""
+                    ),
                 ]
                 for r in endpoints
             ]
@@ -668,7 +667,7 @@ def batch_report(
                 pdf,
                 tr("各正式采集段的末个完整周"),
                 tr(
-                    "应力单位 MPa，力单位 N，最大加载应变单位 %。总应变、可恢复量及段内残余以百分点计。"
+                    "应力单位 MPa。施加应变、回复量及残余均以同应力为基准，单位为百分点。"
                 ),
                 [
                     tr("样品"),
@@ -677,10 +676,10 @@ def batch_report(
                     tr("峰值力"),
                     tr("对应应力"),
                     tr("最大应变"),
-                    tr("总应变"),
+                    tr("同应力施加"),
                     tr("可恢复"),
-                    tr("段内残余"),
-                    tr("卸载下限"),
+                    tr("同应力残余"),
+                    tr("比较应力 (MPa)"),
                 ],
                 rows,
                 [0.21, 0.045, 0.055, 0.105, 0.10, 0.10, 0.095, 0.095, 0.095, 0.10],
@@ -717,23 +716,21 @@ def batch_report(
             "MechCurve",
             n,
         )
-        views = [
-            r
-            for r in formal
+        views, geometry = [], []
+        for record in formal:
+            points = (
+                complete_cycle_points(record)
+                if record["history"] == "cyclic"
+                else record["points"]
+            )
             if any(
                 p["strain_pct"] is not None and p["stress_MPa"] is not None
-                for p in r["points"]
-            )
-        ]
+                for p in points
+            ):
+                views.append(record)
+                geometry.append(points)
         if len(views) >= 2:
-            bounds = {}
-            for key in ("strain_pct", "stress_MPa"):
-                finite = [
-                    p[key] for r in views for p in r["points"] if p[key] is not None
-                ]
-                low, high = min(min(finite), 0), max(finite)
-                pad = 0.04 * max(high - low, 1e-6)
-                bounds[key] = (low - pad, high + pad)
+            xlim, ylim = stress_strain_limits(geometry)
             count = max(
                 (
                     c["cycle"]
@@ -747,7 +744,7 @@ def batch_report(
                 fig = page(
                     tr("正式采集的应力–应变回线"),
                     tr(
-                        "各面板使用相同坐标范围。颜色表示周次，实线为加载，虚线为卸载，灰色表示未完成段或低载荷调整。"
+                        "共用坐标范围。循环回线取完整周，颜色区分周次，实线为加载，虚线为卸载。"
                     ),
                 )
                 for j, r in enumerate(views[pos : pos + 6]):
@@ -755,9 +752,16 @@ def batch_report(
                     ax = fig.add_axes(
                         [0.089 + 0.304 * col, 0.525 - 0.336 * row, 0.235, 0.222]
                     )
-                    trace_axes(ax, r, count, False)
-                    ax.set_xlim(bounds["strain_pct"])
-                    ax.set_ylim(bounds["stress_MPa"])
+                    trace_axes(
+                        ax,
+                        r,
+                        count,
+                        False,
+                        ("strain_pct", "stress_MPa"),
+                        complete_only=r["history"] == "cyclic",
+                    )
+                    ax.set_xlim(xlim)
+                    ax.set_ylim(ylim)
                     ax.set_title(
                         r["sample"] + tr("   /   段 {0}", r["sequence"]),
                         loc="left",
@@ -808,7 +812,7 @@ def batch_report(
                 fig = page(
                     tr("同一加载目标下的样品比较"),
                     tr(
-                        "按方法目标选择完整周次。每个点对应一次实际观测，纵轴为峰值应力或端点应变差。"
+                        "按方法目标选择完整周次。右图按比较应力与取值方法标识同应力回复。"
                     ),
                 )
                 left = fig.add_axes([0.09, 0.25, 0.36, 0.48])
@@ -830,17 +834,27 @@ def batch_report(
                         s=28,
                         label=name,
                     )
-                    right.scatter(
-                        x,
-                        [
-                            np.nan
-                            if c["recoverable_pp"] is None
-                            else c["recoverable_pp"]
-                            for c in vals
-                        ],
-                        color=col,
-                        s=28,
-                    )
+                    by_basis = {}
+                    for c in vals:
+                        if c["recoverable_pp"] is not None:
+                            key = (
+                                c["recovery_reference_stress_MPa"],
+                                c["recovery_method"],
+                            )
+                            by_basis.setdefault(key, []).append(c)
+                    for (stress, method), group in by_basis.items():
+                        right.scatter(
+                            [c["target_value"] for c in group],
+                            [c["recoverable_pp"] for c in group],
+                            color=col,
+                            s=28,
+                            marker="s" if method == "extrapolated" else "o",
+                            label=f"{stress:g} MPa · {recovery_marker(group[0])}",
+                        )
+                handles, labels = right.get_legend_handles_labels()
+                uses = dict(zip(labels, handles, strict=True))
+                if uses:
+                    right.legend(uses.values(), uses.keys(), fontsize=7, frameon=False)
                 xlabel = {
                     "strain_pct": tr("目标应变 (%)"),
                     "stress_MPa": tr("目标应力 (MPa)"),
@@ -885,26 +899,29 @@ def batch_report(
                     c["cycle"],
                     fmt(c["target_value"], 2) + unit[c["target_axis"]],
                     fmt(c["max_stress_MPa"]),
-                    fmt(c["end_stress_MPa"]),
+                    fmt(c["recovery_reference_stress_MPa"])
+                    + (
+                        " · " + tr("估算")
+                        if c["recovery_method"] == "extrapolated"
+                        else ""
+                    ),
                     fmt(c["recoverable_pp"]),
-                    fmt(c["residual_segment_pp"]),
+                    fmt(c["matched_residual_pp"]),
                 ]
                 for c in common
             ]
             n = table_pages(
                 pdf,
                 tr("共同加载目标下的实测响应"),
-                tr(
-                    "目标按试验方法匹配。目标单位见样品方法，卸载下限逐项显示。应变差以百分点计。"
-                ),
+                tr("目标按试验方法匹配。回复与残余使用列出的比较应力，单位为百分点。"),
                 [
                     tr("样品"),
                     tr("周次"),
                     tr("目标"),
                     tr("峰值 MPa"),
-                    tr("下限 MPa"),
+                    tr("比较应力 (MPa)"),
                     tr("可恢复"),
-                    tr("段内残余"),
+                    tr("同应力残余"),
                 ],
                 rows,
                 [0.28, 0.08, 0.1, 0.14, 0.14, 0.13, 0.13],
@@ -930,7 +947,12 @@ def batch_report(
                         s["group"],
                         str(s["target_value"]),
                         s["occurrence"],
-                        s["metric"],
+                        s["metric"]
+                        + (
+                            f" @ {s['recovery_reference_stress_MPa']:g} MPa · {recovery_marker(s)}"
+                            if s["recovery_reference_stress_MPa"] is not None
+                            else ""
+                        ),
                         s["n"],
                         fmt(s["mean"]),
                         fmt(s["sd"]),

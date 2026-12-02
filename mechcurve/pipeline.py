@@ -1,8 +1,10 @@
 """Run a versioned analysis, reuse verified artifacts, and publish atomically."""
 
 import csv
+from functools import partial
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -13,6 +15,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from . import __version__
+from . import heat_treatment
 from .inputs import (
     acquisition_notes,
     discover,
@@ -24,12 +27,13 @@ from .inputs import (
 from . import protocol_reports as views
 from .protocols import record_analysis, TITLES
 from .index import write_index, publish_index
-from .mechanics import recovery_summary
+from .recovery import recovery_summary, validate_options
 from .axial import specimen_axial_summary
 from time import perf_counter
 from pypdf import PdfReader, PdfWriter
 from .locale import render_context, tr, language
 from .figures import configure, font_files, merged_figure, render_segment, segment_files
+from .mechanics import DEFAULT_MODULUS_WINDOW_PCT, validate_modulus_window
 from .reports import batch_report, sample_report
 from .sheets import sample_sheet
 
@@ -57,7 +61,53 @@ def write_table(path, rows, default_columns):
     with path.open("w", encoding="utf-8-sig", newline="") as fp:
         writer = csv.DictWriter(fp, fieldnames=keys)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({k: export_value(v) for k, v in row.items()} for row in rows)
+
+
+def export_value(value):
+    return (
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+        if isinstance(value, (list, dict))
+        else value
+    )
+
+
+def write_recovery_workbook(path, cycles, by_sample):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+
+    book = Workbook()
+    pages = (
+        (
+            book.active,
+            tr("样品回复汇总"),
+            [
+                {"sample": sample, **group}
+                for sample, summary in by_sample.items()
+                for group in (summary["recovery_by_reference"] or [summary])
+            ],
+        ),
+        (book.create_sheet(), tr("同应力逐周"), cycles),
+    )
+    for sheet, title, items in pages:
+        sheet.title = title
+        fields = list(dict.fromkeys(key for item in items for key in item))
+        sheet.append(fields)
+        for item in items:
+            sheet.append([export_value(item.get(field)) for field in fields])
+            # Sample and acquisition IDs are text even if supplied by users.
+            for cell in sheet[sheet.max_row]:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+        sheet.freeze_panes = "D2"
+        sheet.auto_filter.ref = sheet.dimensions
+        for n, field in enumerate(fields, 1):
+            sheet.cell(1, n).font = Font(bold=True)
+            sheet.column_dimensions[get_column_letter(n)].width = min(
+                50, max(16, len(field) + 2)
+            )
+    book.save(path)
 
 
 def slug(value):
@@ -76,6 +126,7 @@ def status(folder, deep=True):
     return {
         "run": str(folder.resolve()),
         "status": receipt["status"],
+        "recovery_basis": receipt.get("recovery_basis", "legacy_endpoint"),
         **receipt["counts"],
         "report": str((folder / tr("批次报告.pdf", lang=lang)).resolve()),
         **(
@@ -84,6 +135,20 @@ def status(folder, deep=True):
             else {}
         ),
         "sample_reports": receipt["sample_reports"],
+        **{
+            key: str((folder / filename).resolve())
+            for key, filename in heat_treatment.report_files(lang).items()
+            if filename in receipt["artifacts"]
+        },
+        **(
+            {
+                "recovery_workbook": str(
+                    (folder / tr("同应力回复.xlsx", lang=lang)).resolve()
+                )
+            }
+            if tr("同应力回复.xlsx", lang=lang) in receipt["artifacts"]
+            else {}
+        ),
         **(
             {
                 "sample_sheet_report": str(
@@ -144,12 +209,26 @@ def replicate_statistics(comparisons):
             "max_stress_MPa",
             "max_strain_pct",
             "recoverable_pp",
-            "residual_segment_pp",
+            "matched_residual_pp",
         ):
-            if c[k] is not None:
-                buckets[*bucket, order, k][c["sample"]] = c[k]
+            if c.get(k) is not None:
+                recovery = k in ("recoverable_pp", "matched_residual_pp")
+                if recovery and c.get("fully_recoverable") is None:
+                    continue
+                reference = c.get("recovery_reference_stress_MPa") if recovery else None
+                method = c.get("recovery_method") if recovery else None
+                buckets[*bucket, order, k, reference, method][c["sample"]] = c[k]
     rows = []
-    for (group, axis, target, lower, order, metric), values in buckets.items():
+    for (
+        group,
+        axis,
+        target,
+        lower,
+        order,
+        metric,
+        reference,
+        method,
+    ), values in buckets.items():
         rows.append(
             {
                 "group": group,
@@ -158,6 +237,8 @@ def replicate_statistics(comparisons):
                 "lower_MPa": lower,
                 "occurrence": order,
                 "metric": metric,
+                "recovery_reference_stress_MPa": reference,
+                "recovery_method": method,
                 "n": len(values),
                 "mean": statistics.mean(values.values()),
                 "sd": statistics.stdev(values.values()) if len(values) > 1 else None,
@@ -167,7 +248,14 @@ def replicate_statistics(comparisons):
 
 
 def validate_notes(options, record_ids):
-    if set(options) - {"records", "batch_note", "batch_interpretation"}:
+    if set(options) - {
+        "records",
+        "batch_note",
+        "batch_interpretation",
+        "recovery",
+        "modulus_window_pct",
+        "heat_treatment_report",
+    }:
         raise ValueError("备注含未知顶层字段")
     allowed = {
         "test_type",
@@ -190,10 +278,20 @@ def validate_notes(options, record_ids):
         "fit_fraction",
         "reversal_threshold",
         "targets",
+        "recovery",
         "interpretation",
     }
     overrides = options.get("records", {})
+    recovery = options.get("recovery", {})
+    validate_options(recovery)
+    if "modulus_window_pct" in options:
+        validate_modulus_window(options["modulus_window_pct"])
+    if "heat_treatment_report" in options:
+        heat_treatment.validate_profile(
+            options["heat_treatment_report"], record_ids, recovery
+        )
     for rid, fields in overrides.items():
+        validate_options(fields.get("recovery", {}))
         if rid not in record_ids or set(fields) - allowed:
             raise ValueError(f"无效记录或未知备注字段 {rid}")
         if "sequence" in fields and (
@@ -235,13 +333,17 @@ def validate_notes(options, record_ids):
         if fields.get("plot_role", "main") not in ("main", "preliminary"):
             raise ValueError("plot_role 必须为 main 或 preliminary")
         for s in fields.get("targets", []):
-            if s.get("axis") not in (
-                "strain_pct",
-                "stress_MPa",
-                "force_N",
-            ) or not isinstance(s.get("target"), (int, float)):
+            if (
+                s.get("axis") not in ("strain_pct", "stress_MPa", "force_N")
+                or type(s.get("target")) not in (int, float)
+                or not math.isfinite(s["target"])
+            ):
                 raise ValueError("targets 需要物理通道与数值目标")
-            s.setdefault("lower_MPa", None)
+            lower = s.setdefault("lower_MPa", None)
+            if lower is not None and (
+                type(lower) not in (int, float) or not math.isfinite(lower) or lower < 0
+            ):
+                raise ValueError("targets.lower_MPa 必须为非负有限数值")
     claims = [
         *options.get("batch_interpretation", []),
         *(a for fields in overrides.values() for a in fields.get("interpretation", [])),
@@ -251,7 +353,7 @@ def validate_notes(options, record_ids):
             not a.get("heading")
             or not a.get("text")
             or a.get("record") not in record_ids
-            or not isinstance(a.get("row"), int)
+            or type(a.get("row")) is not int
         ):
             raise ValueError("报告补充解释需要 heading、text、record 和原始 row")
     return claims
@@ -391,6 +493,10 @@ def _analyze(source, output, notes):
                     "plot_role",
                 )
             }
+            if "recovery" in options:
+                physics["_batch_recovery"] = options["recovery"]
+            if "modulus_window_pct" in options:
+                physics["modulus_window_pct"] = options["modulus_window_pct"]
             rk = fingerprint(
                 [
                     rid,
@@ -398,6 +504,7 @@ def _analyze(source, output, notes):
                     physics,
                     code["inputs.py"],
                     code["mechanics.py"],
+                    code["recovery.py"],
                     code["axial.py"],
                     code["channels.py"],
                     code["tableio.py"],
@@ -577,8 +684,12 @@ def _analyze(source, output, notes):
                                 "strain_at_peak_pct",
                                 "max_strain_pct",
                                 "total_strain_pp",
-                                "recoverable_pp",
+                                "unload_endpoint_strain_change_pp",
                                 "residual_segment_pp",
+                                "matched_applied_pct",
+                                "recoverable_pp",
+                                "matched_residual_pp",
+                                "recovery_method",
                                 "residual_increment_pp",
                                 "end_stress_MPa",
                                 "peak_force_row",
@@ -685,7 +796,7 @@ def _analyze(source, output, notes):
                             ],
                             dest,
                             views.record_asset_paths(seq),
-                            lambda: views.record_figure(folder, name, r),
+                            partial(views.record_figure, folder, name, r),
                         )
                     )
                 hits.append(
@@ -694,7 +805,7 @@ def _analyze(source, output, notes):
                         [signature, annotations, code["reports.py"]],
                         dest,
                         [tr("样品报告.pdf")],
-                        lambda: views.specimen_detail(folder, name, items),
+                        partial(views.specimen_detail, folder, name, items),
                     )
                 )
                 if formal:
@@ -704,7 +815,7 @@ def _analyze(source, output, notes):
                             signature,
                             dest,
                             [tr("样品单页.pdf")],
-                            lambda: views.specimen_sheet(folder, name, formal),
+                            partial(views.specimen_sheet, folder, name, formal),
                         )
                     )
                 reused["samples"] += int(all(hits))
@@ -735,7 +846,7 @@ def _analyze(source, output, notes):
                         signature,
                         dest,
                         segment_files(seq),
-                        lambda: render_segment(folder, name, r, seq, max_cycle),
+                        partial(render_segment, folder, name, r, seq, max_cycle),
                     )
                 )
             hits.append(
@@ -744,7 +855,7 @@ def _analyze(source, output, notes):
                     [name, identity, annotations, code["reports.py"]],
                     dest,
                     [tr("样品报告.pdf")],
-                    lambda: sample_report(folder, name, items, annotations),
+                    partial(sample_report, folder, name, items, annotations),
                 )
             )
             if formal:
@@ -754,7 +865,7 @@ def _analyze(source, output, notes):
                         [name, identity, code["sheets.py"]],
                         dest,
                         [tr("样品单页.pdf")],
-                        lambda: sample_sheet(folder, name, formal),
+                        partial(sample_sheet, folder, name, formal),
                     )
                 )
             if len(formal) > 1:
@@ -764,13 +875,17 @@ def _analyze(source, output, notes):
                         [name, identity],
                         dest,
                         [tr("合并回线.") + ext for ext in ("pdf", "png", "svg")],
-                        lambda: merged_figure(folder, name, formal),
+                        partial(merged_figure, folder, name, formal),
                     )
                 )
             reused["samples"] += int(all(hits))
         comparisons.sort(
             key=lambda r: (r["target_axis"], r["target_value"], r["sample"], r["cycle"])
         )
+        if cycle_rows:
+            write_recovery_workbook(
+                stage / tr("同应力回复.xlsx"), cycle_rows, recovery_by_sample
+            )
         stats = replicate_statistics(comparisons)
         for filename, rows, columns in [
             (
@@ -874,13 +989,28 @@ def _analyze(source, output, notes):
                 combined.add_page(pages[0])
                 combined.add_outline_item(name, index)
             combined.write(stage / tr("每个样品一页.pdf"))
+        heat_profile = options.get("heat_treatment_report")
+        heat_rows = []
+        if heat_profile:
+            reference = options["recovery"]["reference_stress_MPa"]
+            heat_rows = heat_treatment.collect_rows(heat_profile, analyzed, reference)
+            heat_treatment.write_report(
+                stage,
+                heat_rows,
+                heat_profile,
+                analyzed,
+                reference,
+                options.get("batch_interpretation", []),
+                f"MechCurve {__version__}  ·  {final.name}",
+            )
         metrics["batch"] = {"seconds": perf_counter() - batch_start}
         verify_start = perf_counter()
         write_index(stage, scope.name, summaries, reports, errors, recovery_by_sample)
         write_json(
             stage / "results.json",
             {
-                "schema_version": 2,
+                "schema_version": 3,
+                "recovery_basis": "same_stress",
                 "records": [
                     {k: v for k, v in r.items() if k != "points"} for r in analyzed
                 ],
@@ -889,6 +1019,7 @@ def _analyze(source, output, notes):
                 "recovery_by_sample": recovery_by_sample,
                 "errors": errors,
                 "notes": options,
+                **({"heat_treatment_rows": heat_rows} if heat_rows else {}),
             },
         )
         checked = {}
@@ -899,6 +1030,8 @@ def _analyze(source, output, notes):
         ]
         if one_pages:
             pdfs.append(stage / tr("每个样品一页.pdf"))
+        if heat_rows:
+            pdfs.append(stage / heat_treatment.report_files()["heat_treatment_report"])
         for pdf in pdfs:
             with pdf.open("rb") as stream:
                 texts = [page.extract_text() or "" for page in PdfReader(stream).pages]
@@ -949,7 +1082,11 @@ def _analyze(source, output, notes):
         write_json(
             stage / "run.json",
             {
-                "schema_version": 2,
+                "schema_version": 3,
+                "recovery_basis": "same_stress",
+                "modulus_window_pct": options.get(
+                    "modulus_window_pct", DEFAULT_MODULUS_WINDOW_PCT
+                ),
                 "version": __version__,
                 "fingerprint": key,
                 "source": str(source),
@@ -1009,7 +1146,11 @@ def query(run, record, cycle=None, row=None, radius=3):
         )
         if found is None:
             raise ValueError("该采集段无此周次")
+        if data.get("schema_version", 1) < 3 and "fully_recoverable" in found:
+            return {**found, "recovery_basis": "legacy_endpoint"}
         return found
+    if data.get("schema_version", 1) < 3:
+        return {**r, "recovery_basis": "legacy_endpoint"}
     return r
 
 
@@ -1018,15 +1159,27 @@ def axial_summary(run, sample=None):
     saved = folder / "axial-summary.json"
     if saved.is_file():
         summaries = read_json(saved)
+        receipt = folder / "run.json"
+        if receipt.is_file() and read_json(receipt).get("schema_version", 1) < 3:
+            summaries = {
+                k: {**v, "recovery_basis": "legacy_endpoint"}
+                for k, v in summaries.items()
+            }
     else:
         groups = defaultdict(list)
-        for r in read_json(folder / "results.json")["records"]:
+        data = read_json(folder / "results.json")
+        for r in data["records"]:
             groups[r["sample"]].append(r)
         summaries = {
             name: v
             for name, records in groups.items()
             if (v := specimen_axial_summary(records)) is not None
         }
+        if data.get("schema_version", 1) < 3:
+            summaries = {
+                k: {**v, "recovery_basis": "legacy_endpoint"}
+                for k, v in summaries.items()
+            }
     if sample is None:
         return summaries
     if sample not in summaries:

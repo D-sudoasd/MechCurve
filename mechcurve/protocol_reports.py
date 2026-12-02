@@ -9,6 +9,7 @@ from .figures import (
     INK,
     MUTED,
     MODULUS_COLOR,
+    modulus_window_label,
     plot_axis,
     table_pages,
     text_pages,
@@ -159,7 +160,12 @@ def curve_of(record):
             dict(
                 metric="max_fully_recoverable_applied_pct",
                 value=highest,
-                unit="%",
+                unit=f"% @ {recovery['recovery_reference_stress_MPa']:g} MPa"
+                + (
+                    " (est.)"
+                    if "extrapolated" in recovery["max_recovery_methods"]
+                    else ""
+                ),
                 source_rows=rows,
             )
         )
@@ -404,7 +410,7 @@ def specimen_detail(folder, name, records):
                 blocks.append(
                     (
                         local("压缩模量拟合", "Compression modulus fit"),
-                        f"0.05%–0.15%   ·   n={fit['n']}   ·   R²={fit['r2'] if fit['r2'] is not None else '—'}",
+                        f"{modulus_window_label(fit)}   ·   n={fit['n']}   ·   R²={fit['r2'] if fit['r2'] is not None else '—'}",
                     )
                 )
             blocks.extend(
@@ -492,7 +498,7 @@ def specimen_detail(folder, name, records):
                 )
                 for ax in axs.flat:
                     ax.set_visible(False)
-                for ax, signal in zip(axs.flat, signals[begin : begin + 4]):
+                for ax, signal in zip(axs.flat, signals[begin : begin + 4], strict=False):
                     ax.set_visible(True)
                     series(ax, r, signal["axis"])
                     ax.set_title(

@@ -1,18 +1,20 @@
 # MechCurve
 
+
+Cycle recovery compares first loading with each unload at the same stress. See [recovery reference and evidence](docs/methods.md#choosing-the-comparison-stress).
 **Cyclic loading and tensile fracture, one page per specimen.** Give a local agent an instrument export. MechCurve follows the loading history, measures how much strain returns after each unload, and links the yield point, stress maximum and terminal load drop to the original observations.
 
-[简体中文](README.zh-CN.md) · [Open the three specimen sheets](assets/showcase/specimen-sheets.en.pdf) · [Run the demo](#run-the-demo) · [Agent setup](docs/agent.md)
+[简体中文](README.zh-CN.md) · [v0.3 specimen-sheet examples](assets/showcase/specimen-sheets.en.pdf) · [Run the demo](#run-the-demo) · [Agent setup](docs/agent.md)
 
 <img src="assets/gallery/axial-bench.webp" width="100%" alt="Conceptual laboratory photograph of an intact tensile coupon and the two halves of a fractured specimen">
 
 ## How far did the specimen recover?
 
-**Cyclic A** reaches 1.650% applied strain on cycle 4 and returns to a residual of 0.028 percentage points at its measured unload stress. Cycle 5 reaches 2.050% and leaves 0.061 points. At the chosen **residual < 0.030 pp** criterion, cycle 4 is the highest observed qualifying cycle. Its first-loading tensile modulus is **52.00 GPa**, fitted from 0.05% to 0.15% strain increment.
+The synthetic **Cyclic A** program uses **4 MPa** as the common comparison stress. The first loading branch supplies the strain reference, and each unload is evaluated at 4 MPa. A complete cycle qualifies when its absolute residual is below **0.030 percentage points**. The worked v0.3 figures below are historical examples. Run the demo to generate the current reports.
 
 [![Successive stress–strain loops beside measured residual strain, with cycles 4 and 5 annotated against the cutoff](assets/showcase/guide-cycles.png)](assets/showcase/cyclic-detail.en.pdf)
 
-The PDF keeps the specimen's first loading, resumed acquisitions and repeated targets together. **Resumed B** visited the same 1.3% target twice. Its measured peak stresses were 636.56 and 642.85 MPa. Both visits retain their own unload rows and segment references. Suspected trial acquisitions remain available in the detailed outputs. [Resumed-history figure](assets/showcase/resumed-history.pdf) · [Cycle and recovery methods](docs/methods.md)
+The PDF keeps the specimen's first loading, resumed acquisitions and repeated targets together. **Resumed B** visited the same 1.3% target twice. Its measured peak stresses were 636.56 and 642.85 MPa. Current reports retain each visit’s unload rows and first-loading reference at 4 MPa. Suspected trial acquisitions remain available in the detailed outputs. [Resumed-history figure](assets/showcase/resumed-history.pdf) · [Cycle and recovery methods](docs/methods.md)
 
 ## Where did the tensile test end?
 
@@ -22,7 +24,7 @@ The PDF keeps the specimen's first loading, resumed acquisitions and repeated ta
 
 A curve-only drop stays a candidate. A test can also end under load without a located break. The report distinguishes the **pre-event extensometer strain** from **post-break gauge elongation** (2.900% here). The latter uses the measured gauge lengths on a confirmed fractured specimen. [Read the tensile specimen report](assets/showcase/tensile-detail.en.pdf) · [Inspect the source CSV](examples/demo/tensile-c.csv)
 
-## Read the three specimen sheets
+## Three specimen-sheet examples (v0.3)
 
 [![Printable sheets for Cyclic A, Resumed B and Tensile C with separate mechanical properties and evidence](assets/showcase/sheet-overview.webp)](assets/showcase/specimen-sheets.en.pdf)
 
