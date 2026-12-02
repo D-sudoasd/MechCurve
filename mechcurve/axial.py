@@ -3,6 +3,9 @@
 import math
 from itertools import groupby, pairwise
 
+import numpy as np
+
+from .gpu import trapezoidal_work_gpu
 from .recovery import recovery_evidence
 
 
@@ -98,6 +101,14 @@ def branch_work(points):
         for a, b in pairwise(points)
     ):
         return None
+    if len(points) >= 8192:
+        strain = np.fromiter(
+            (p["strain_pct"] for p in points), dtype=np.float64, count=len(points)
+        )
+        stress = np.fromiter(
+            (p["stress_MPa"] for p in points), dtype=np.float64, count=len(points)
+        )
+        return trapezoidal_work_gpu(strain, stress, scale=0.005)
     return math.fsum(
         0.005
         * (a["stress_MPa"] + b["stress_MPa"])

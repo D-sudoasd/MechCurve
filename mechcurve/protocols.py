@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from .histories import fatigue_cycles, measured_hold, whole_hold
 from .channels import AXIAL
+from .gpu import linear_ols_fit_gpu, trapezoidal_work_gpu
 from .mechanics import analyze_record, initial_loading_fit
 from .tableio import read_table
 
@@ -497,10 +498,19 @@ def record_analysis(desc, meta, opts):
             for a, b in pairwise(points)
         ):
             scale = math.pi / 180 if x == "angle_deg" else 0.001
-            integral = math.fsum(
-                0.5 * (a[y] + b[y]) * (b[x] - a[x]) * scale
-                for a, b in pairwise(points)
-            )
+            if len(points) >= 8192:
+                xs_int = np.fromiter(
+                    (p[x] for p in points), dtype=np.float64, count=len(points)
+                )
+                ys_int = np.fromiter(
+                    (p[y] for p in points), dtype=np.float64, count=len(points)
+                )
+                integral = trapezoidal_work_gpu(xs_int, ys_int, scale=0.5 * scale)
+            else:
+                integral = math.fsum(
+                    0.5 * (a[y] + b[y]) * (b[x] - a[x]) * scale
+                    for a, b in pairwise(points)
+                )
             measure(
                 "signed_path_integral",
                 integral,
@@ -676,10 +686,7 @@ def coordinate_fit(rows, x, y):
     steps = np.diff(xs)
     if np.any(steps > 0) and np.any(steps < 0):
         return None
-    slope, intercept = np.polyfit(xs, ys, 1)
-    r2 = 1 - np.sum((ys - (slope * xs + intercept)) ** 2) / np.sum(
-        (ys - ys.mean()) ** 2
-    )
+    slope, intercept, r2 = linear_ols_fit_gpu(xs, ys)
     return {
         "slope": float(slope),
         "intercept": float(intercept),

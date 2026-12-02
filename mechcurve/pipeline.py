@@ -33,6 +33,7 @@ from time import perf_counter
 from pypdf import PdfReader, PdfWriter
 from .locale import render_context, tr, language
 from .figures import configure, font_files, merged_figure, render_segment, segment_files
+from .gpu import device_context
 from .mechanics import DEFAULT_MODULUS_WINDOW_PCT, validate_modulus_window
 from .reports import batch_report, sample_report
 from .sheets import sample_sheet
@@ -399,8 +400,11 @@ def select_figures(records, overrides):
                 break
 
 
-def analyze(source, output=None, notes=None, lang="zh"):
+def analyze(source, output=None, notes=None, lang="zh", device=None):
     with render_context(lang):
+        if device is not None:
+            with device_context(device):
+                return _analyze(source, output, notes)
         return _analyze(source, output, notes)
 
 
@@ -504,6 +508,7 @@ def _analyze(source, output, notes):
                     physics,
                     code["inputs.py"],
                     code["mechanics.py"],
+                    code["gpu.py"],
                     code["recovery.py"],
                     code["axial.py"],
                     code["channels.py"],

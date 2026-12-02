@@ -73,4 +73,4 @@ mechcurve verify RUN
 
 封面和试验台插图为概念示意。上文的定量图全部由公开合成 CSV 计算生成。支持 CSV、TSV、TXT 和 Excel 可见工作表，也可分析压缩、弯曲、扭转、蠕变、松弛、疲劳等试验。[其他类型的十二页样张](assets/showcase/protocol-sheets.zh.pdf) · [试验类型与适用条件](docs/protocols.md) · [完整图册](docs/gallery.md)
 
-基于已分析的公开轴向示例，可运行 `python examples/render_axial_guide.py RUN OUTPUT_FOLDER` 复现首页定量插图。中文报告使用本机中文字体，也可通过 `MECHCURVE_FONT` 指定字体文件。[中文批次报告](assets/showcase/campaign-report.zh.pdf) · [MIT 许可](LICENSE)
+基于已分析的公开轴向示例，可运行 `python examples/render_axial_guide.py RUN OUTPUT_FOLDER` 复现首页定量插图。中文报告使用本机中文字体，也可通过 `MECHCURVE_FONT` 指定字体文件。大样本路径功积分、线性拟合、滑窗模量、Savitzky-Golay 平滑求导与批量重采样默认启用独立 NVIDIA `float64` GPU 加速（CuPy/PyOpenCL，自动拒绝核显并支持透明 CPU 回退）；可通过 `--no-gpu` / `--device cpu` 或环境变量 `MECHCURVE_DEVICE=cpu` / `SYNRAD_GPU=0` 强制使用 CPU，所有同应力原始行判读口径保持严格一致。[中文批次报告](assets/showcase/campaign-report.zh.pdf) · [MIT 许可](LICENSE)

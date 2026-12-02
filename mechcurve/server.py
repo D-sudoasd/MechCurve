@@ -28,9 +28,10 @@ def analyze_directory(
     output_dir: str | None = None,
     notes: dict | None = None,
     lang: str = "zh",
+    device: str | None = None,
 ) -> dict:
     """Create versioned figures, CSVs and PDF reports. Use record IDs from inspect_directory."""
-    return analyze(input_dir, output_dir, notes, lang=lang)
+    return analyze(input_dir, output_dir, notes, lang=lang, device=device)
 
 
 @server.tool()

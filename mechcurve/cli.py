@@ -19,6 +19,17 @@ def main(argv=None):
     run.add_argument("--output")
     run.add_argument("--notes")
     run.add_argument("--lang", choices=("zh", "en"), default="zh")
+    run.add_argument(
+        "--device",
+        choices=("auto", "gpu", "cpu"),
+        default="auto",
+        help="Compute device policy (default: auto discrete NVIDIA GPU with CPU fallback)",
+    )
+    run.add_argument(
+        "--no-gpu",
+        action="store_true",
+        help="Disable GPU acceleration and run strictly on CPU",
+    )
     summary = cmds.add_parser(
         "summary", help="Axial specimen metrics and evidence rows"
     )
@@ -43,6 +54,7 @@ def main(argv=None):
                 args.output,
                 read_json(Path(args.notes)) if args.notes else None,
                 lang=args.lang,
+                device="cpu" if args.no_gpu else args.device,
             )
         elif args.cmd == "inspect":
             result = inspect_records(

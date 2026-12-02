@@ -5,6 +5,7 @@ from statistics import median
 
 import numpy as np
 from .axial import cycle_branches, terminal_transition
+from .gpu import linear_ols_fit_gpu
 from .recovery import RESIDUAL_THRESHOLD_PP as RESIDUAL_THRESHOLD_PP
 from .recovery import assess_cycles, resolve_policy
 from .recovery import fully_recoverable as fully_recoverable
@@ -453,8 +454,7 @@ def initial_loading_fit(
     y = np.array([p["stress_MPa"] for p in selected])
     if len(np.unique(x)) < 3 or np.ptp(y) == 0:
         return {**result, "reason": "窗口内不同应变点不足三个或应力无变化"}
-    slope, intercept = np.polyfit(x, y, 1)
-    r2 = 1 - np.sum((y - slope * x - intercept) ** 2) / np.sum((y - y.mean()) ** 2)
+    slope, intercept, r2 = linear_ols_fit_gpu(x, y)
     result.update(slope_MPa=float(slope), intercept_MPa=float(intercept), r2=float(r2))
     if slope <= 0:
         return {**result, "reason": "窗口斜率为非正值"}
@@ -489,7 +489,9 @@ def tensile(
         not fit_allowed
         or high < 6
         or any(
-            q[k] is None for q in p[: high + 1] for k in ("stress_MPa", "strain_pct")
+            q[k] is None or not math.isfinite(q[k])
+            for q in p[: high + 1]
+            for k in ("stress_MPa", "strain_pct")
         )
     ):
         return result
@@ -529,10 +531,7 @@ def tensile(
         or np.any(np.diff(ix) != 1)
     ):
         return result
-    slope, intercept = np.polyfit(x[ix], y[ix], 1)
-    r2 = 1 - np.sum((y[ix] - slope * x[ix] - intercept) ** 2) / np.sum(
-        (y[ix] - y[ix].mean()) ** 2
-    )
+    slope, intercept, r2 = linear_ols_fit_gpu(x[ix], y[ix])
     result["proof_fit"] = {
         "first_row": p[ix[0]]["source_row"],
         "last_row": p[ix[-1]]["source_row"],
